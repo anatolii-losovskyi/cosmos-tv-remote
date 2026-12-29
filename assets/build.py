@@ -42,7 +42,7 @@ def face(hover):
     layout['play'] = [130, 382, 80, 80]
     o.append('<circle cx="170" cy="422" r="38" fill="url(#red)" stroke="#f0707a" stroke-opacity=".6"/>' + ('<circle cx="170" cy="422" r="38" fill="#fff" fill-opacity=".22"/>' if hover else '') +
              '<path d="M157 409 L172 422 L157 435 Z" fill="#fff" stroke="#fff" stroke-width="2" stroke-linejoin="round"/><rect x="177" y="409" width="4.5" height="26" rx="2" fill="#fff"/><rect x="185" y="409" width="4.5" height="26" rx="2" fill="#fff"/>')
-    for i, x, y, t in (('voldown',22,484,'Vol -'),('mute',124,484,'Mute'),('volup',226,484,'Vol +'),('audio',22,536,'Audio'),('stop',124,536,'Stop'),('subs',226,536,'Subtitles')):
+    for i, x, y, t in (('volup',22,484,'Vol +'),('mute',124,484,'Mute'),('voldown',226,484,'Vol -'),('audio',22,536,'Audio'),('stop',124,536,'Stop'),('subs',226,536,'Subtitles')):
         pill(i, x, y, 92, 42, t)
     pill('restart', 22, 588, 92, 42, 'Restart TV'); pill('clean', 124, 588, 194, 42, 'Close all apps')
     return '\n'.join(o + ['</svg>'])
