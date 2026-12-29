@@ -33,7 +33,7 @@ def face(hover):
     o.append(f'<circle cx="{cx}" cy="{cy}" r="33" fill="url(#silver)"/><circle cx="{cx}" cy="{cy}" r="30.5" fill="{"#3c3f46" if hover else "#17181b"}"/><text x="{cx}" y="{cy+6}" font-size="17" fill="#fff">OK</text>')
     disc('power', 42, 42, 21, '')
     o.append('<g fill="none" stroke="#ff4a55" stroke-width="2.8" stroke-linecap="round"><path d="M36.5 36 A8.5 8.5 0 1 0 47.5 36"/><path d="M42 31.5 V41"/></g>')
-    pill('home', 22, 268, 92, 40, 'Home'); pill('back', 226, 268, 92, 40, 'Back')
+    pill('back', 22, 268, 92, 40, 'Back'); pill('home', 226, 268, 92, 40, 'Home')
     for i, x, d in (('prev', 146, -1), ('next', 194, 1)):
         disc(i, x, 288, 21, '')
         o.append(f'<g transform="translate({x} 288) scale({d} 1)" fill="#fff" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"><path d="M-6 -6 L3 0 L-6 6 Z"/><rect x="5" y="-6" width="1.6" height="12"/></g>')
