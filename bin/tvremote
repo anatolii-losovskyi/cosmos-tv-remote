@@ -321,10 +321,13 @@ def restart():
     film = None
     def go():
         if now: subprocess.run([os.path.join(here, 'tvplay'), '--stop'])
+        # Apps closed this way usually do not start by themselves after the restart. If it fails, restart anyway
+        try: subprocess.run([os.path.join(here, 'tvplay'), '--close-apps'], stdin=subprocess.DEVNULL, capture_output=True, timeout=90)
+        except (subprocess.TimeoutExpired, OSError): pass
         try: r = adb('-s', TV, 'reboot')
         except subprocess.TimeoutExpired: return ''   # the TV went away before it answered
         return (r.stderr or r.stdout).strip()[:70] or 'the command failed' if r.returncode else ''
-    status.set('Restarting…')
+    status.set('Closing apps and restarting…')
     jobs.put(('The TV is restarting. Wait 2-3 minutes', go))
 
 def clean():

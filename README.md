@@ -54,7 +54,7 @@ Replace `192.168.1.50` with the address of your TV, which the installer shows. D
 - **Free memory before a video:** running apps are closed before **Play on TV** starts a video, except VLC and Spotify. To turn this off, set `CLOSE_APPS_FIRST=no` in the settings.
 - **Close all apps:** (a second click is needed while something plays) goes to the home screen, closes the apps you installed and common ones such as YouTube and Netflix, and shows the free memory before and after. System parts are not touched. Spotify stays open, because a phone cannot find it on the TV after it is closed. To change that, edit `KEEP_APPS` in the settings: app IDs separated by commas, or empty.
 - **Power:** the round button at the top left turns the screen off and on. Turning on works only if the TV keeps its network on in standby or supports Wake-on-LAN. Look for a setting such as networked standby on the TV; a cable is more reliable than Wi-Fi.
-- **Restart TV:** click twice. If the remote cannot connect afterwards, check that USB debugging is still on.
+- **Restart TV:** click twice. It closes all apps first, so that fewer of them start again by themselves. If the remote cannot connect afterwards, check that USB debugging is still on.
 - **Subtitles:** a subtitle file with the same name next to the video is shared too, but loading it automatically has not been tested.
 - **Open only the remote:** start **TV Remote** from the app menu.
 - **From a terminal:** `~/.local/bin/tvplay film.mkv`, and `~/.local/bin/tvplay --stop` to stop sharing the file.
@@ -161,7 +161,7 @@ The pictures of the remote are drawn by `assets/build.py`. Edit it, run it (it n
 | Player on the TV | VLC for Android |
 | Laptop | Ubuntu, GNOME Files, connected over Wi-Fi |
 
-Playing files, sound, the basic buttons, the seek bar, previous and next, Close all apps and Power have been used on this TV. Continuing where you left off, the automatic next episode, closing apps before a video, finding the TV at a new address and Restart TV have only been tested with a simulated TV.
+Playing files, sound, the basic buttons, the seek bar, previous and next, the automatic next episode, Close all apps and Power have been used on this TV. Continuing where you left off, closing apps before a video, finding the TV at a new address and Restart TV have only been tested with a simulated TV.
 
 Other Android TVs with VLC may work, but have not been tested.
 
