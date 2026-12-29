@@ -6,7 +6,8 @@ CONF="${XDG_CONFIG_HOME:-$HOME/.config}/cosmos-tv-remote/config"
 STATE="${XDG_RUNTIME_DIR:-$HOME/.cache}/cosmos-tv-remote"
 LOG="$STATE/rclone.log"
 TV_HOST=""; TV_PORT=5555; HTTP_PORT=8090; TOKEN=""
-CLOSE_APPS_FIRST=yes; KEEP_APPS=""
+CLOSE_APPS_FIRST=yes; KEEP_APPS=""; SUBTITLES=en
+TV_SUB=/data/local/tmp/cosmos-tv-remote-sub
 # shellcheck source=/dev/null
 [ -r "$CONF" ] && . "$CONF"
 
@@ -91,12 +92,8 @@ ip=$(ip -4 route get "$TV_HOST" | grep -oP 'src \K\S+') || die "No route to $TV_
 take_turn
 stop_server
 mkdir "$STATE/share"
-# Share only this video and subtitles with the same name, under an unguessable path
+# Share only this video, under an unguessable path
 ln -s "$file" "$STATE/share/"
-base=${file##*/}
-for sub in "${file%/*}/${base%.*}".*; do
-    case "${sub,,}" in *.srt|*.ass|*.ssa|*.vtt|*.sub) ln -sf "$sub" "$STATE/share/";; esac
-done
 name=$(basename "$file")
 # The address stays the same between plays, so VLC can remember the position
 token=${TOKEN:-$(python3 -c 'import secrets; print(secrets.token_hex(8))')}
@@ -131,6 +128,42 @@ try:
 except (OSError, ValueError, KeyError, TypeError): pass
 EOS
 )
+# VLC does not look for subtitles next to a video from the network, so copy the best file to the TV
+if [ "$SUBTITLES" != no ]; then
+    sub=$(python3 - "$file" "$SUBTITLES" <<'EOS'
+import os, re, sys
+video, wanted = os.path.abspath(sys.argv[1]), [w.strip().lower() for w in sys.argv[2].split(',') if w.strip()]
+folder, name = os.path.split(video)
+stem = os.path.splitext(name)[0]
+kinds, videos = ('.srt', '.ass', '.ssa', '.vtt'), ('.mkv', '.mp4', '.avi', '.m4v', '.mov', '.webm', '.ts')
+def names(d):
+    try: return sorted(n for n in os.listdir(d) if not n.startswith('.'))
+    except OSError: return []
+found = [(os.path.join(folder, n), n[len(stem):]) for n in names(folder)
+         if n.lower().endswith(kinds) and (n.startswith(stem + '.') or n.startswith(stem + '_'))]
+if not found:   # many downloads keep them in a folder: Subs/2_English.srt, or Subs/<episode>/2_English.srt
+    alone = sum(n.lower().endswith(videos) for n in names(folder)) == 1
+    for d in names(folder):
+        if d.lower() in ('subs', 'sub', 'subtitles'):
+            for place in [os.path.join(folder, d, stem)] + ([os.path.join(folder, d)] if alone else []):
+                found += [(os.path.join(place, n), n) for n in names(place) if n.lower().endswith(kinds)]
+def rank(item):
+    words = re.findall(r'[^\W\d_]+', os.path.splitext(item[1])[0].lower())
+    language = next((i for i, w in enumerate(wanted) if any(x.startswith(w) for x in words)), len(wanted))
+    return bool({'forced'} & set(words)), bool(words) and language, bool({'sdh', 'cc'} & set(words)), item[0]
+if found: sys.stdout.buffer.write(os.fsencode(min(found, key=rank)[0]))
+EOS
+)
+    if [ -n "$sub" ]; then
+        kind=${sub##*.}; kind=${kind,,}
+        tv "rm -f $TV_SUB.*" >/dev/null
+        if timeout 20 adb -s "$serial" push "$sub" "$TV_SUB.$kind" >/dev/null 2>&1 </dev/null; then
+            tv chmod 644 "$TV_SUB.$kind" >/dev/null
+            extra+=" --es subtitles_location $TV_SUB.$kind"
+            echo "Subtitles: ${sub##*/}"
+        fi
+    fi
+fi
 # Another video may have been chosen meanwhile, or Stop pressed
 ours || { echo "Cancelled"; exit 0; }
 # shellcheck disable=SC2086

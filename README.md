@@ -57,7 +57,7 @@ Settings mentioned below are in one file. Open it with `xdg-open ~/.config/cosmo
 - **Close all apps:** (a second click is needed while something plays) goes to the home screen, closes the apps you installed and common ones such as YouTube and Netflix, and shows the free memory before and after. System parts are not touched. To keep an app open, add its ID to `KEEP_APPS`, for example `KEEP_APPS=com.google.android.youtube.tv`. Separate several with commas, without spaces.
 - **Power:** the round button at the top left turns the screen off and on. Turning on works only if the TV keeps its network on in standby or supports Wake-on-LAN. Look for a setting such as networked standby on the TV; a cable is more reliable than Wi-Fi.
 - **Restart TV:** click twice. It closes all apps first, so that fewer of them start again by themselves. If the remote cannot connect afterwards, check that USB debugging is still on.
-- **Subtitles:** a subtitle file with the same name next to the video is shared too, but loading it automatically has not been tested.
+- **Subtitles:** a subtitle file next to the video, such as `Film.srt` or `Film.eng.srt`, or one in a `Subs` folder, is copied to the TV and opened with the video. If there are several, `SUBTITLES=uk,en` chooses Ukrainian first, then English. `SUBTITLES=no` turns this off.
 - **Open only the remote:** start **TV Remote** from the app menu.
 - **From a terminal:** `~/.local/bin/tvplay film.mkv`, and `~/.local/bin/tvplay --stop` to stop sharing the file.
 
@@ -105,7 +105,7 @@ Then turn off USB debugging on the TV.
 - USB debugging gives an approved computer wide control over the TV. Approve only computers you know, and turn it off when you do not need it. While it is on, any device on your network can ask to connect.
 - The `adb` key of your laptop stays approved on the TV until you revoke it in Developer options.
 - For the seek bar, the remote copies a small helper, `tv/tvmedia.jar`, to `/data/local/tmp` on the TV. It runs for a moment with the rights of `adb shell`, reads the length of the video or moves the position, and exits. It does not use the network. Its source is `tv/TvMedia.java`, and `tv/build.sh` rebuilds it. `--uninstall` removes it if the TV is on.
-- Only the chosen video and its subtitles are shared, read-only, at a random address. The connection is not encrypted, so use this on a network you trust.
+- Only the chosen video is shared, read-only, at a random address. The connection is not encrypted, so use this on a network you trust.
 - To continue videos, the names and positions of files you watched are kept on the laptop in `~/.local/state/cosmos-tv-remote/positions.json`. Delete it to forget them.
 
 ## Is the TV itself slow?

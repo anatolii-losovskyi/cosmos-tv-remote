@@ -19,7 +19,14 @@ base=${url%/*}
 check "full download" 'curl -s --noproxy "*" "$url" | cmp -s - "$T/It'"'"'s a [test] & film #1.mkv"'
 check "other apps closed first, not VLC" 'grep "force-stop com.disney.disneyplus" "$ADB_LOG" | grep -q "force-stop com.spotify" && ! grep -qE "force-stop org|kill-all" "$ADB_LOG"'
 check "seeking (HTTP range)" '[ "$(curl -s --noproxy "*" -r 5000-5099 "$url" | wc -c)" = 100 ]'
-check "subtitles shared" 'curl -sf --noproxy "*" "${url%.mkv}.srt" >/dev/null'
+check "subtitles sent to the TV" 'grep "push .*film #1.srt /data/local/tmp/cosmos-tv-remote-sub.srt" "$ADB_LOG" >/dev/null && grep "am start" "$ADB_LOG" | grep -q -- "--es subtitles_location /data/local/tmp/cosmos-tv-remote-sub.srt"'
+subs() { : > "$ADB_LOG"; "$HOME/.local/bin/tvplay" "$1" > "$T/out"; sed -n 's/^Subtitles: //p' "$T/out"; }
+mkdir -p "$T/m1" "$T/m2/Subs" "$T/m3/Subs/Show S01E02"; touch "$T/m1/Film.x265-X.mp4" "$T/m1/Film.x265-X.eng.srt" "$T/m1/Film.x265-X.eng.forced.srt" "$T/m1/Film.x265-X.ukr.srt" "$T/m1/Other.srt" \
+    "$T/m2/Film.mp4" "$T/m2/Subs/2_English.srt" "$T/m2/Subs/3_French.srt" "$T/m3/Show S01E01.mkv" "$T/m3/Show S01E02.mkv" "$T/m3/Subs/Show S01E02/2_English.srt" "$T/m3/Subs/stray.srt"
+check "subtitles by language" '[ "$(subs "$T/m1/Film.x265-X.mp4")" = Film.x265-X.eng.srt ]'
+echo SUBTITLES=uk,en >> "$T/.config/cosmos-tv-remote/config"; check "preferred language" '[ "$(subs "$T/m1/Film.x265-X.mp4")" = Film.x265-X.ukr.srt ]'
+check "subtitles in a Subs folder" '[ "$(subs "$T/m2/Film.mp4")" = 2_English.srt ] && [ "$(subs "$T/m3/Show S01E02.mkv")" = 2_English.srt ] && [ -z "$(subs "$T/m3/Show S01E01.mkv")" ]'
+"$HOME/.local/bin/tvplay" "$T/It's a [test] & film #1.mkv" >/dev/null
 check "other files hidden" '! curl -sf --noproxy "*" "${base:?}/private.mkv"'
 check "path token needed" '! curl -sf --noproxy "*" http://127.0.0.1:8090/ >/dev/null'
 "$HOME/.local/bin/tvplay" "$T/private.mkv" >/dev/null; check "second file replaces first" '! curl -sf --noproxy "*" "$url" >/dev/null'
