@@ -1,0 +1,584 @@
+#!/usr/bin/python3
+"""On-screen remote for an Android TV, controlled over ADB."""
+import fcntl, hashlib, json, math, os, queue, re, shlex, signal, socket, subprocess, sys, threading, time, tkinter as tk
+from tkinter import messagebox
+
+def fail(text):
+    print(text, file=sys.stderr)
+    tk.Tk().withdraw(); messagebox.showerror('TV Remote', text); sys.exit(1)
+
+conf = {'TV_NAME': 'Android TV', 'TV_HOST': '', 'TV_PORT': '5555', 'TV_ID': '', 'TV_MAC': '', 'AUTO_NEXT': 'yes', 'KEEP_APPS': 'com.spotify.tv.android'}
+path = os.path.join(os.environ.get('XDG_CONFIG_HOME') or os.path.expanduser('~/.config'), 'cosmos-tv-remote', 'config')
+def load():
+    try:
+        with open(path) as f:
+            for line in f:
+                for part in shlex.split(line, comments=True):
+                    k, sep, v = part.partition('=')
+                    if sep: conf[k] = v
+    except (OSError, ValueError) as e:
+        print(e, file=sys.stderr)
+load()
+if not conf['TV_HOST']: fail('TV address is not set. Edit ' + path)
+NAME, TV = conf['TV_NAME'], conf['TV_HOST'] + ':' + conf['TV_PORT']
+
+# Allow one window at a time
+lock = open(os.path.join(os.environ.get('XDG_RUNTIME_DIR') or os.path.expanduser('~'), '.tvremote.lock'), 'a+')
+try: fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except OSError:
+    lock.seek(0); owner = lock.read().strip()
+    if owner.isdigit(): os.kill(int(owner), signal.SIGUSR1)   # ask the open window to show itself
+    sys.exit(0)
+raise_me = threading.Event()
+signal.signal(signal.SIGUSR1, lambda *_: raise_me.set())
+lock.truncate(0); lock.write(str(os.getpid())); lock.flush()
+
+here = os.path.dirname(os.path.realpath(__file__))
+data = os.path.join(os.environ.get('XDG_DATA_HOME') or os.path.expanduser('~/.local/share'), 'cosmos-tv-remote')
+assets = next((d for d in (os.path.join(here, '..', 'assets'), data) if os.path.exists(os.path.join(d, 'layout.json'))), None)
+if not assets: fail('Files are missing. Run install.sh again.')
+with open(os.path.join(assets, 'layout.json')) as f: layout = json.load(f)
+
+root = tk.Tk(className='tvremote'); root.title(NAME + ' Remote'); root.resizable(False, False)
+Z = 2 if root.winfo_fpixels('1i') >= 140 and root.winfo_screenheight() >= 1400 else 1  # larger pictures for high-density screens
+W, H = (v * Z for v in layout['size'])
+normal, hover = (tk.PhotoImage(file=os.path.join(assets, f'{n}@{Z}x.png')) for n in ('normal', 'hover'))
+view = tk.Canvas(root, width=W, height=H, highlightthickness=0, bd=0, bg='#1b1d20'); view.pack()
+# The face is cut at LOW: without a video, the lower part moves up and covers the empty bar
+LOW, GAP = 378, 64
+upper, lower = tk.PhotoImage(width=W, height=LOW * Z), tk.PhotoImage(width=W, height=H - LOW * Z)
+root.tk.call(upper, 'copy', normal, '-from', 0, 0, W, LOW * Z)
+root.tk.call(lower, 'copy', normal, '-from', 0, LOW * Z, W, H)
+view.create_image(0, 0, image=upper, anchor='nw')
+view.create_image(0, LOW * Z, image=lower, anchor='nw', tags='low')
+view.create_text(W // 2, 38 * Z, text=NAME, fill='#ffffff', font=('Sans', -21 * Z, 'bold'), width=W - 130 * Z, justify='center')
+line = view.create_text(W // 2, 651 * Z, text='Ready', fill='#a4a8b0', tags='low', font=('Sans', -12 * Z), width=W - 30 * Z, justify='center')
+status = tk.StringVar(value='Ready')
+jobs, results, refresh = queue.Queue(), queue.Queue(), threading.Event()
+
+def adb(*args, wait=10):
+    return subprocess.run(['adb', *args], stdin=subprocess.DEVNULL, capture_output=True,
+                          text=True, errors='replace', timeout=wait)
+
+searched = connected = -99
+connecting, saving = threading.Lock(), threading.Lock()
+def connect():
+    """Connect again. If the TV is gone, look for it at a new address."""
+    global TV, searched, connected
+    with connecting:
+        if time.monotonic() - connected < 3: return   # another thread has just done it
+        try:
+            for word in ('disconnect', 'connect'):
+                try: adb(word, TV)
+                except subprocess.TimeoutExpired: pass
+            if 'device' in adb('-s', TV, 'get-state').stdout:
+                connected = time.monotonic()
+                return
+            if time.monotonic() - searched < 60: return
+            searched = time.monotonic()
+            subprocess.run([os.path.join(here, 'tvfind'), '--update'], capture_output=True, timeout=30)
+            load()
+            if TV != f"{conf['TV_HOST']}:{conf['TV_PORT']}":
+                TV = f"{conf['TV_HOST']}:{conf['TV_PORT']}"
+                adb('connect', TV)
+        except (subprocess.TimeoutExpired, OSError): pass
+
+def shell(command, wait=10):
+    """Run a command on the TV. Return (error text or '', output)."""
+    for attempt in (1, 2):
+        try:
+            r = adb('-s', TV, 'shell', command, wait=wait)
+        except subprocess.TimeoutExpired:
+            connect()   # it may have worked, so do not send it twice
+            return 'the TV does not answer', ''
+        except OSError as e:
+            return str(e), ''
+        if r.returncode and r.stderr.startswith(('error:', 'adb:')) and attempt == 1:
+            connect()   # the connection drops when the TV sleeps
+            continue
+        break
+    if r.returncode or r.stdout.startswith('Error'):
+        return (r.stderr or r.stdout).strip()[:70] or 'the command failed', r.stdout
+    return '', r.stdout
+
+def worker():
+    while True:
+        name, action = jobs.get()
+        try: error = action() if callable(action) else shell(action)[0]
+        except Exception as e: error = str(e)[:70]
+        if error or name: results.put('Error: ' + error if error else name)
+        refresh.set()
+threading.Thread(target=worker, daemon=True).start()
+
+def poll():
+    try:
+        while not results.empty(): status.set(results.get())
+        if raise_me.is_set():
+            raise_me.clear()
+            root.deiconify(); root.lift(); root.focus_force()
+        count_down()
+        draw_bar()
+    finally:
+        root.after(100, poll)
+
+def send(name, *keys):
+    if jobs.qsize() >= 3: return  # a held key must not pile up commands
+    status.set(name + '…'); jobs.put((name, 'input keyevent ' + ' '.join(map(str, keys))))
+
+def stop():
+    send('Stopped', 86)
+    subprocess.Popen([os.path.join(os.path.dirname(os.path.realpath(__file__)), 'tvplay'), '--stop'])
+
+# Seek bar: works for any app on the TV that reports its position and length
+VLC = 'org.videolan.vlc'
+HELPER = '/data/local/tmp/cosmos-tv-remote.jar'
+now_file = os.path.join(os.environ.get('XDG_RUNTIME_DIR') or os.path.expanduser('~/.cache'), 'cosmos-tv-remote', 'now.json')
+film = None       # what is playing: a Film, or None
+shown = True      # is the bar on screen
+drag = None       # position under the mouse while dragging
+hold = 0          # ignore reports until this time, so the knob does not jump back after a seek
+helper = None     # is our helper on the TV: None = not tried yet
+X0, X1, Y = 24, 316, 343
+
+class Film:
+    def __init__(self, app, key):
+        self.app, self.key, self.length, self.title, self.artist = app, key, 0, '', ''
+        self.set(0, 0); self.tries = 0; self.file = ''
+    def set(self, seconds, speed): self.clock = (seconds, speed, time.monotonic())
+    def raw(self): return self.clock[0] + (time.monotonic() - self.clock[2]) * self.clock[1]
+    def position(self): return max(0, min(self.raw(), self.length))
+    def ended(self):
+        # Only trust a fresh report: the TV may have been off since the last one
+        fresh = time.monotonic() - self.clock[2] < 30
+        return self.length > 0 and self.clock[1] > 0 and fresh and self.raw() >= self.length - 12
+
+def shared():
+    """What tvplay shares now, or None. Its server must still be running."""
+    try:
+        with open(now_file) as f: now = json.load(f)
+        with open(f"/proc/{int(now['server'])}/comm") as f: alive = f.read().strip() == 'rclone'
+        return now if alive else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+def read_players(out):
+    """Read 'dumpsys media_session'. Return [(app, key, seconds, speed, playing)]."""
+    uptime = re.match(r'([\d.]+) ', out)
+    players = []
+    for part in out.split('package=')[1:] if uptime else ():
+        m = re.search(r'state=PlaybackState \{state=(\d+).*?position=(-?\d+).*?speed=([\d.]+), updated=(\d+), actions=(\d+)', part)
+        if not m or m[1] not in '2368' or 'active=true' not in part or not int(m[5]) & 256: continue
+        app = part.split(None, 1)[0]
+        about = re.search(r'metadata: ?(.*)', part)
+        playing = m[1] == '3'
+        speed = float(m[3]) if playing else 0
+        age = max(0, float(uptime[1]) - int(m[4]) / 1000)
+        players.append((app, (app, about[1] if about else ''), max(0, int(m[2]) / 1000 + age * speed), speed, playing))
+    return players
+
+def choose(players, out):
+    """The app that plays wins. A paused one counts only if it is on the screen."""
+    focus = re.search(r'mCurrentFocus=.*?([\w.]+)/', out)
+    for p in players:
+        if p[4]: return p
+    for p in players:
+        if focus and p[0] == focus[1]: return p
+
+def ask_helper(*args):
+    """Run the helper on the TV. Return its answer, or None."""
+    global helper
+    if helper is None:
+        local = next((p for p in (os.path.join(here, '..', 'tv', 'tvmedia.jar'), os.path.join(data, 'tvmedia.jar'))
+                      if os.path.exists(p)), None)
+        if not local: helper = False; return None
+        with open(local, 'rb') as f: want = hashlib.sha256(f.read()).hexdigest()
+        if want not in shell('sha256sum ' + HELPER)[1]:
+            adb('-s', TV, 'push', local, HELPER, wait=20)
+            if want not in shell('sha256sum ' + HELPER)[1]: return None
+        helper = True
+    if not helper: return None
+    error, out = shell(f'CLASSPATH={HELPER} app_process /system/bin TvMedia ' + ' '.join(map(shlex.quote, args)))
+    return None if error else out.strip().splitlines()[-1] if out.strip() else None
+
+positions = os.path.join(os.environ.get('XDG_STATE_HOME') or os.path.expanduser('~/.local/state'), 'cosmos-tv-remote', 'positions.json')
+def remember(file, seconds, length):
+    """Save where a video was left. Forget it at the start and near the end."""
+    with saving:
+        try:
+            with open(positions) as f: saved = json.load(f)
+        except (OSError, ValueError): saved = {}
+        old = saved.pop(file, None)
+        if 60 < seconds < length * 0.95: saved[file] = round(seconds)
+        elif old is None: return
+        os.makedirs(os.path.dirname(positions), mode=0o700, exist_ok=True)
+        with open(positions + '.new', 'w') as f: json.dump(dict(list(saved.items())[-300:]), f)
+        os.replace(positions + '.new', positions)
+
+def episode(file, step):
+    """The next (step 1) or previous (step -1) episode in the same folder, or None."""
+    def parse(name):
+        stem, ext = os.path.splitext(name)
+        m = re.search(r'(?i)^(.*?)(?:s(\d{1,2})[ ._-]*e(\d{1,3})|(?<!\d)(\d{1,2})x(\d{2,3}))(?!\d)', stem)
+        if m and not name.startswith('.') and ext.lower() in ('.mkv', '.mp4', '.avi', '.m4v', '.mov', '.webm', '.ts'):
+            return re.sub(r'[\W_]+', ' ', m[1]).strip().lower(), int(m[2] or m[4]), int(m[3] or m[5])
+    folder, name = os.path.split(file)
+    this = parse(name)
+    if not this: return None
+    try: rest = sorted((parse(n)[1:], n) for n in os.listdir(folder) if parse(n) and parse(n)[0] == this[0] and parse(n)[1] == this[1])
+    except OSError: return None
+    rest = [r for r in rest if (r[0] > this[1:] if step > 0 else r[0] < this[1:])]
+    if not rest: return None
+    where, name = rest[0] if step > 0 else rest[-1]
+    # Do not skip over a missing episode
+    return os.path.join(folder, name) if where[1] == this[2] + step else None
+
+def play(file):
+    r = subprocess.run([os.path.join(here, 'tvplay'), file], env={**os.environ, 'TVREMOTE_OPEN': '1'}, stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, errors='replace', timeout=120)
+    return r.stderr.strip()[-70:] or 'could not start' if r.returncode else ''
+
+starting = False
+def start(file):
+    """Play a file without blocking the other buttons. Ignore clicks until it has started."""
+    global starting
+    if starting: return
+    starting = True
+    def go():
+        global starting
+        try: error = play(file)
+        except Exception as e: error = str(e)[:70]
+        starting = False
+        results.put('Error: ' + error if error else 'Playing')
+        refresh.set()
+    threading.Thread(target=go, daemon=True).start()
+
+upcoming = None   # (next episode, when to start it)
+def count_down():
+    global upcoming
+    if not upcoming: return
+    file, when = upcoming
+    left = math.ceil(when - time.monotonic())
+    if left > 0: status.set(f'Next episode in {left} s. Stop cancels, Next starts now'); return
+    upcoming = None
+    status.set('Starting ' + os.path.basename(file)[:40] + '…')
+    start(file)
+
+def skip(step):
+    """Previous / next: an episode for a shared video, a track for other apps."""
+    global upcoming
+    if upcoming:
+        upcoming = (upcoming[0], 0) if step > 0 else None
+        if step < 0: status.set('Next episode cancelled')
+        return
+    f, now = film, shared()
+    if now and f and f.app == VLC:
+        file = episode(now.get('file', ''), step)
+        if not file: status.set('No next episode in this folder' if step > 0 else 'No previous episode in this folder'); return
+        if starting: return
+        if f.file: remember(f.file, f.position(), f.length)
+        status.set('Starting ' + os.path.basename(file)[:40] + '…')
+        start(file)
+    else: send('Next' if step > 0 else 'Previous', 87 if step > 0 else 88)
+
+# Apps that are safe to close besides the ones the user installed. System parts are never touched
+APPS = ('com.google.android.youtube.tv com.google.android.youtube.tvmusic com.netflix.ninja com.amazon.amazonvideo.livingroom '
+        'com.google.android.videos com.google.android.play.games com.mediatek.wwtv.mediaplayer').split()
+sure = ('', 0)
+
+def confirmed(what, question):
+    """True on the second click within 5 seconds."""
+    global sure
+    ok = sure[0] == what and time.monotonic() < sure[1]
+    sure = ('', 0) if ok else (what, time.monotonic() + 5)
+    if not ok: status.set(question + ' Click again to confirm')
+    return ok
+
+def wake_packet():
+    """Send a Wake-on-LAN packet to the TV."""
+    mac = re.sub(r'[^0-9a-fA-F]', '', conf['TV_MAC'])
+    if len(mac) != 12: return
+    data = b'\xff' * 6 + bytes.fromhex(mac) * 16
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        for target in ('255.255.255.255', conf['TV_HOST'].rpartition('.')[0] + '.255', conf['TV_HOST']):
+            try: s.sendto(data, (target, 9))
+            except OSError: pass
+
+def power():
+    f, now = film, shared()
+    def go():
+        def state():
+            try: out = adb('-s', TV, 'shell', 'dumpsys power | grep -m 1 mWakefulness=', wait=5).stdout
+            except subprocess.TimeoutExpired: return ''
+            m = re.search(r'mWakefulness=(\w+)', out); return m[1] if m else ''
+        global film
+        was = state()
+        if not was: connect(); was = state()   # the connection may be stale
+        if was == 'Awake':
+            if f and now and f.file: remember(f.file, f.position(), f.length)
+            error = shell('input keyevent 223')[0]
+            if not error:
+                film = None
+                if now: subprocess.run([os.path.join(here, 'tvplay'), '--stop'])
+                results.put('The TV is off')
+            return error
+        end = time.monotonic() + 30
+        while not was and time.monotonic() < end:
+            results.put('Waking the TV…')
+            wake_packet(); time.sleep(2); connect(); was = state()
+        if not was: return 'the TV cannot be reached while it is off. Use its own remote'
+        error = '' if was == 'Awake' else shell('input keyevent 224')[0]
+        if not error: results.put('The TV is on')
+        return error
+    status.set('Power…')
+    jobs.put(('', go))
+
+def restart():
+    global film
+    if not confirmed('restart', 'Restart the TV?'): return
+    f, now = film, shared()
+    if f and now and f.file: remember(f.file, f.position(), f.length)
+    film = None
+    def go():
+        if now: subprocess.run([os.path.join(here, 'tvplay'), '--stop'])
+        try: r = adb('-s', TV, 'reboot')
+        except subprocess.TimeoutExpired: return ''   # the TV went away before it answered
+        return (r.stderr or r.stdout).strip()[:70] or 'the command failed' if r.returncode else ''
+    status.set('Restarting…')
+    jobs.put(('The TV is restarting. Wait 2-3 minutes', go))
+
+def clean():
+    """Close the apps on the TV and say how much memory that freed."""
+    global film
+    f, now = film, shared()
+    if f and not confirmed('clean', 'This stops what is playing.'): return
+    if f and now and f.file: remember(f.file, f.position(), f.length)
+    film = None
+    def go():
+        global film
+        film = None
+        error, out = shell("grep MemAvailable /proc/meminfo; pm list packages -3; echo ---; ps -A -o NAME")
+        if error: return error
+        about, _, running = out.partition('---')
+        keep = [a.strip() for a in conf['KEEP_APPS'].split(',')]
+        apps = [a for a in re.findall(r'package:([\w.]+)', about) + APPS if a not in keep and re.search(rf'(?m)^{re.escape(a)}(:\S+)?\s*$', running)]
+        if now: subprocess.run([os.path.join(here, 'tvplay'), '--stop'])
+        error, after = shell('input keyevent 3; ' + ''.join(f'am force-stop {a}; ' for a in apps) + 'am kill-all; sleep 2; grep MemAvailable /proc/meminfo', wait=60)
+        if error: return error
+        old, new = (int(re.search(r'MemAvailable:\s+(\d+)', t)[1]) // 1024 for t in (about, after))
+        results.put(f'Closed {len(apps)} app{"" if len(apps) == 1 else "s"}. Free memory: {old} → {new} MB')
+        return ''
+    status.set('Closing apps…')
+    jobs.put(('', go))
+
+def look():
+    """Ask the TV what is playing. Return False if it does not answer."""
+    global film, upcoming
+    error, out = shell('cat /proc/uptime; dumpsys media_session; dumpsys window displays | grep -m 1 mCurrentFocus')
+    if not re.match(r'[\d.]+ ', out): return False
+    players = read_players(out)
+    look.vlc = any(p[0] == VLC for p in players)
+    found = choose(players, out)
+    now = shared()
+    if film and film.app == VLC and now and not look.vlc and film.ended() and film.file == now.get('file'):
+        # The video has just finished
+        remember(film.file, film.length, film.length)
+        file = episode(film.file, 1) if conf['AUTO_NEXT'] == 'yes' else None
+        film = None
+        if file: upcoming = (file, time.monotonic() + 10)
+        return True
+    if not found:
+        if time.monotonic() >= hold: film = None
+        return True
+    app, key, seconds, speed, _ = found
+    f = film
+    if not f or f.key != key: f = Film(app, key)
+    if (f.length <= 0 or seconds > f.length + 3) and f.tries < 4:
+        f.tries += 1
+        answer = ((ask_helper('info', app) or '') + '\t\t').split('\t')
+        length = int(answer[0]) / 1000 if re.fullmatch(r'-?\d+', answer[0]) else 0
+        if length <= 0 and app == VLC and now: length = now.get('length', 0)
+        f.length, f.title, f.artist = max(0, length), answer[1], answer[2]
+    # Keep the first answer: a new video may be shared while VLC still shows the old one
+    if app == VLC and now and not f.file and not starting: f.file = now.get('file', '')
+    if time.monotonic() >= hold:
+        f.set(seconds, speed)
+        if f.file and f.length > 0: remember(f.file, seconds, f.length)
+    film = f
+    return True
+look.vlc = False
+
+def watch():
+    missing, again, learned = None, False, False
+    while True:
+        try:
+            started = shared()
+            ok = look()
+            if not ok: connect()
+            elif not learned and not (conf['TV_ID'] and conf['TV_MAC']):
+                learned = True   # ask once: needed to find the TV at a new address and to wake it
+                subprocess.run([os.path.join(here, 'tvfind'), '--learn'], capture_output=True, timeout=10)
+                load()
+            # Stop sharing the file once VLC has been closed for about a minute
+            # (or the TV has not answered for ten)
+            if not started or starting or (ok and look.vlc): missing = None
+            elif missing is None: missing = time.monotonic()
+            if missing and time.time() - started.get('time', 0) > 90 and time.monotonic() - missing > (60 if ok else 600):
+                missing = None
+                subprocess.run([os.path.join(here, 'tvplay'), '--stop'])
+            soon = started and time.time() - started.get('time', 0) < 30
+            wait, f = 3 if soon or again else 10, film
+            if ok and f and f.length > 0 and f.clock[1]: wait = max(2, min(wait, int(f.length - f.raw()) + 1))
+            again = False
+            for _ in range(wait):
+                if refresh.wait(1): time.sleep(0.4); again = True; break
+                if shared() != started: break
+        except Exception as e:
+            print('watch:', e, file=sys.stderr); time.sleep(5)
+        refresh.clear()
+
+def hms(s):
+    s = int(s); return f'{s // 3600}:{s // 60 % 60:02}:{s % 60:02}'
+
+def seek(target):
+    global hold
+    f = film
+    if not f or f.length <= 0: return
+    target = max(0, min(target, f.length - 3))
+    before = f.position()
+    f.set(target, f.clock[1]); hold = time.monotonic() + 12
+    def go():
+        global hold
+        paused = f.clock[1] == 0
+        if ask_helper('seek', f.app, str(int(target * 1000))) == 'ok':
+            hold = time.monotonic() + 1; return ''
+        now = shared()
+        if f.app == VLC and now:
+            # Without the helper: open the video again at the new place. VLC ignores an
+            # address that is already open, so make each one a little different
+            url = f"{now['url']}?t={int(target)}-{int(time.time())}"
+            hold = time.monotonic() + 8
+            return shell(('input keyevent 126; ' if paused else '') + 'am start -a android.intent.action.VIEW -d ' +
+                         shlex.quote(url) + f" -t 'video/*' --el position {int(target * 1000)} -p {VLC}")[0]
+        hold = 0
+        f.set(before, f.clock[1])
+        return 'this app cannot jump. Use the 10 s buttons'
+    status.set('Go to ' + hms(target) + '…')
+    jobs.put(('Go to ' + hms(target), go))
+
+def show_bar(on):
+    global shown
+    if on == shown: return
+    light(None)
+    shown = on
+    view.move('low', 0, GAP * Z if on else -GAP * Z)
+    view.configure(height=H if on else H - GAP * Z)
+
+def draw_bar():
+    global drag
+    f = film
+    view.delete('bar')
+    if not f or f.length <= 0:
+        drag = None
+        show_bar(False)
+        return
+    show_bar(True)
+    at_now = f.position() if drag is None else min(drag, f.length)
+    def rail(a, b, color): view.create_line(a * Z, Y * Z, b * Z, Y * Z, fill=color, width=6 * Z, capstyle='round', tags='bar')
+    x = X0 + (X1 - X0) * at_now / f.length
+    rail(X0, X1, '#3b3e45'); rail(X0, x, '#e0202c')
+    view.create_line(x * Z, (Y - 7) * Z, x * Z, (Y + 7) * Z, fill='#ffffff', width=6 * Z, capstyle='round', tags='bar')
+    def cut(text, n): return text if len(text) <= n else text[:n - 1] + '…'
+    for x, y, text, side, color in ((170, Y - 19, cut(f.title, 44), 'center', '#f2f2f2'), (170, Y + 19, cut(f.artist, 26), 'center', '#8b8f98'),
+                                    (X0 - 4, Y + 19, hms(at_now), 'w', '#c9ccd2'), (X1 + 4, Y + 19, hms(f.length), 'e', '#c9ccd2')):
+        view.create_text(x * Z, y * Z, text=text, anchor=side, fill=color, font=('Sans', -11 * Z), tags='bar')
+
+def on_bar(event): return shown and X0 - 10 <= event.x / Z <= X1 + 10 and Y - 11 <= event.y / Z <= Y + 12
+
+def pull(event):
+    global drag
+    f = film
+    if drag is not None and f: drag = max(0, min(1, (event.x / Z - X0) / (X1 - X0))) * f.length; draw_bar()
+
+def drop(event):
+    global drag
+    if drag is None: return
+    target, drag = drag, None
+    seek(target)
+
+KEYS = {
+    'up': ('Up', 19), 'down': ('Down', 20), 'left': ('Left', 21), 'right': ('Right', 22), 'ok': ('OK', 23),
+    'back': ('Back', 4), 'home': ('Home', 3), 'play': ('Play / Pause', 85),
+    'back10': ('Back 10 s', 89), 'fwd10': ('Forward 10 s', 90),
+    'back60': ('Back 1 min', *[89] * 6), 'fwd60': ('Forward 1 min', *[90] * 6),
+    'voldown': ('Volume down', 25), 'mute': ('Mute', 164), 'volup': ('Volume up', 24),
+    'subs': ('Subtitles', 175), 'audio': ('Audio track', 222),
+}
+lit = None
+
+def at(x, y):
+    if not shown and y >= (LOW - GAP) * Z: y += GAP * Z
+    # the smallest match wins, so OK beats the arrows around it
+    hits = [(w * h, i) for i, (bx, by, w, h) in layout['buttons'].items() if bx <= x / Z < bx + w and by <= y / Z < by + h]
+    return min(hits)[1] if hits else None
+
+def paint(button, image):
+    x, y, w, h = (int(v * Z) for v in layout['buttons'][button])
+    part, top = (lower, LOW * Z) if y >= LOW * Z else (upper, 0)
+    root.tk.call(part, 'copy', image, '-from', x, y, x + w, y + h, '-to', x, y - top, '-compositingrule', 'set')
+
+def light(button):
+    global lit
+    if button == lit: return
+    if lit: paint(lit, normal)
+    if button: paint(button, hover)
+    lit = button
+    view.configure(cursor='hand2' if button else '')
+
+def click(event):
+    global drag, upcoming
+    if on_bar(event):
+        drag = 0; pull(event)
+        return
+    button = at(event.x, event.y)
+    if not button: return
+    paint(button, normal); root.after(90, lambda: lit == button and paint(button, hover))
+    if upcoming and button not in ('prev', 'next', 'volup', 'voldown', 'mute'):
+        upcoming = None
+        status.set('Next episode cancelled')
+        if button == 'stop': subprocess.Popen([os.path.join(here, 'tvplay'), '--stop']); return
+    if button == 'stop': stop()
+    elif button == 'clean': clean()
+    elif button == 'restart': restart()
+    elif button == 'power': power()
+    elif button in ('prev', 'next'): skip(1 if button == 'next' else -1)
+    else: send(*KEYS[button])
+
+def close():
+    """Closing the window also stops sharing, unless the video should go on."""
+    f, now = film, shared()
+    if now:
+        watching = f and f.app == VLC
+        if watching:
+            keep = messagebox.askyesnocancel('TV Remote', 'Keep the video playing on the TV?\n\nYes: the file stays shared\nNo: the video stops', parent=root)
+            if keep is None: return
+        if not watching or not keep:
+            if watching:
+                if f.file: remember(f.file, f.position(), f.length)
+                try: adb('-s', TV, 'shell', 'input keyevent 86', wait=4)
+                except (subprocess.TimeoutExpired, OSError): pass
+            subprocess.run([os.path.join(here, 'tvplay'), '--stop'])
+    root.destroy()
+
+root.protocol('WM_DELETE_WINDOW', close)
+view.bind('<Motion>', lambda e: light(at(e.x, e.y)))
+view.bind('<Leave>', lambda e: light(None))
+view.bind('<Button-1>', click)
+view.bind('<B1-Motion>', pull)
+view.bind('<ButtonRelease-1>', drop)
+threading.Thread(target=watch, daemon=True).start()
+status.trace_add('write', lambda *_: view.itemconfigure(line, text=status.get()))
+for key, name, code in (('<space>', 'Play / Pause', 85), ('<Left>', 'Back 10 s', 89), ('<Right>', 'Forward 10 s', 90),
+                        ('<Up>', 'Volume up', 24), ('<Down>', 'Volume down', 25)):
+    root.bind(key, lambda e, n=name, k=code: send(n, k))
+poll(); root.mainloop()

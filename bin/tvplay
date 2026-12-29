@@ -1,0 +1,121 @@
+#!/bin/bash
+# cosmos-tv-remote: play a local video in VLC on an Android TV: tvplay FILE | tvplay --stop
+set -u
+here=$(dirname "$(realpath "$0")")
+CONF="${XDG_CONFIG_HOME:-$HOME/.config}/cosmos-tv-remote/config"
+STATE="${XDG_RUNTIME_DIR:-$HOME/.cache}/cosmos-tv-remote"
+LOG="$STATE/rclone.log"
+TV_HOST=""; TV_PORT=5555; HTTP_PORT=8090; TOKEN=""
+# shellcheck source=/dev/null
+[ -r "$CONF" ] && . "$CONF"
+
+die() {
+    echo "Error: $*" >&2
+    command -v notify-send >/dev/null && notify-send "TV Remote" "$*"
+    exit 1
+}
+
+stop_server() {
+    local pid
+    if [ -r "$STATE/pid" ]; then
+        pid=$(cat "$STATE/pid")
+        # Only kill the process if it is still our rclone
+        if [ "$(ps -p "$pid" -o comm= 2>/dev/null)" = rclone ]; then
+            kill "$pid" 2>/dev/null
+            for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$pid" 2>/dev/null || break; sleep 0.2; done
+        fi
+        rm -f "$STATE/pid"
+    fi
+    rm -rf "$STATE/share" "$STATE/now.json"
+}
+
+[ "${1:-}" = "--stop" ] && { stop_server; exit 0; }
+[ $# -eq 1 ] || { echo "Usage: tvplay FILE | tvplay --stop" >&2; exit 2; }
+[ -n "$TV_HOST" ] || die "TV address is not set. Edit $CONF"
+for c in adb rclone python3 curl; do command -v "$c" >/dev/null || die "$c is not installed"; done
+file=$(realpath -- "$1" 2>/dev/null) && [ -f "$file" ] || die "File not found: $1"
+
+serial="$TV_HOST:$TV_PORT"
+tv() { timeout 15 adb -s "$serial" shell "$@" 2>&1 </dev/null; }
+# A stale connection can look alive, so ask the TV to answer
+reach() {
+    timeout 5 adb disconnect "$serial" >/dev/null 2>&1
+    timeout 10 adb connect "$serial" >/dev/null 2>&1
+    sleep 1
+    [[ "$(tv echo ready)" = *ready* ]]
+}
+if [[ "$(timeout 5 adb -s "$serial" shell echo ready 2>&1 </dev/null)" != *ready* ]]; then
+    if ! reach; then   # the router may have given the TV a new address
+        new=$("$here/tvfind" --update 2>/dev/null)
+        [ -n "$new" ] && TV_HOST=$new && serial="$TV_HOST:$TV_PORT"
+        reach ||
+            die "Cannot reach the TV. Wake it up and check that USB debugging is on and allowed."
+    fi
+fi
+[[ "$(tv pm path org.videolan.vlc)" = *package:* ]] || die "VLC is not installed on the TV"
+ip=$(ip -4 route get "$TV_HOST" | grep -oP 'src \K\S+') || die "No route to $TV_HOST"
+
+mkdir -p "$STATE" && chmod 700 "$STATE" && [ -O "$STATE" ] || die "Cannot use $STATE"
+stop_server
+mkdir "$STATE/share"
+# Share only this video and subtitles with the same name, under an unguessable path
+ln -s "$file" "$STATE/share/"
+base=${file##*/}
+for sub in "${file%/*}/${base%.*}".*; do
+    case "${sub,,}" in *.srt|*.ass|*.ssa|*.vtt|*.sub) ln -sf "$sub" "$STATE/share/";; esac
+done
+name=$(basename "$file")
+# The address stays the same between plays, so VLC can remember the position
+token=${TOKEN:-$(python3 -c 'import secrets; print(secrets.token_hex(8))')}
+urlname=$(python3 -c 'import os, sys, urllib.parse as u; print(u.quote(os.fsencode(sys.argv[1])))' "$name")
+[ -n "$urlname" ] || die "Cannot use this file name"
+url="http://$ip:$HTTP_PORT/$token/$urlname"
+setsid nohup rclone serve http "$STATE/share" --addr "$ip:$HTTP_PORT" --baseurl "/$token" \
+    --read-only --copy-links >"$LOG" 2>&1 </dev/null &
+server=$!
+echo $server > "$STATE/pid"
+ok=
+for _ in $(seq 1 25); do
+    curl -sfI --noproxy "$ip" -o /dev/null "$url" && { ok=1; break; }
+    sleep 0.2
+done
+[ -n "$ok" ] || { stop_server; die "File server did not start. See $LOG"; }
+
+# A paused VLC ignores a new video, so close it first
+if tv dumpsys media_session | grep -A 9 'package=org.videolan.vlc' | grep -q 'PlaybackState {state=2,'; then
+    tv am force-stop org.videolan.vlc
+fi
+# Continue where this video was left
+extra=$(python3 - "${XDG_STATE_HOME:-$HOME/.local/state}/cosmos-tv-remote/positions.json" "$file" <<'EOS'
+import json, os, sys
+try:
+    with open(sys.argv[1]) as f: at = float(json.load(f)[os.fsencode(sys.argv[2]).decode(errors='replace')])
+    if at > 60: print('--el position', int((at - 5) * 1000))
+except (OSError, ValueError, KeyError, TypeError): pass
+EOS
+)
+# shellcheck disable=SC2086
+tv input keyevent 224 >/dev/null   # wake the screen
+out=$(tv am start -a android.intent.action.VIEW -d "$url" -t 'video/*' $extra -p org.videolan.vlc) || out="Error: no answer from the TV"
+case "$out" in *Error*) stop_server; die "VLC did not start: $out";; esac
+echo "Playing on TV: $name"
+
+# Keep the laptop awake while the file is shared, for 6 hours at most
+if command -v systemd-inhibit >/dev/null; then
+    setsid nohup systemd-inhibit --what=idle:sleep --who="TV Remote" --why="Playing a video on the TV" \
+        timeout 6h tail --pid="$server" -f /dev/null >/dev/null 2>&1 </dev/null &
+fi
+
+# Tell the remote what is shared. The length is only needed if the TV does not report it
+seconds=$(timeout 20 ffprobe -v error -show_entries format=duration -of csv=p=0 "$file" 2>/dev/null </dev/null)
+[ "$(cat "$STATE/pid" 2>/dev/null)" = "$server" ] || exit 0   # stopped or replaced meanwhile
+python3 -c 'import json, os, sys, time
+path, url, server, length, file = sys.argv[1:]
+try: length = float(length)
+except ValueError: length = 0
+with open(path + ".new", "w") as f: json.dump({"url": url, "server": int(server), "length": length, "file": os.fsencode(file).decode(errors="replace"), "time": time.time()}, f)
+os.replace(path + ".new", path)' "$STATE/now.json" "$url" "$server" "$seconds" "$file"
+
+remote="$here/tvremote"
+[ -z "${TVREMOTE_OPEN:-}" ] && [ -x "$remote" ] && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && setsid nohup "$remote" >/dev/null 2>&1 </dev/null &
+exit 0

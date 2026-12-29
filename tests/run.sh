@@ -1,0 +1,40 @@
+#!/bin/bash
+# Runs everything against a fake adb, in a temporary home folder.
+set -u
+root=$(cd "$(dirname "$0")/.." && pwd); T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+export HOME=$T XDG_CONFIG_HOME=$T/.config XDG_DATA_HOME=$T/.local/share XDG_STATE_HOME=$T/.local/state XDG_RUNTIME_DIR=$T/run ADB_LOG=$T/adb.log
+unset DISPLAY WAYLAND_DISPLAY; mkdir -p "$T/fake" "$T/run"; fail=0
+cat > "$T/fake/adb" <<'EOS'
+#!/bin/bash
+echo "$*" >> "$ADB_LOG"
+case "$*" in *"echo ready"*) echo ready;; *"pm path"*) echo package:/x;; esac
+EOS
+printf '#!/bin/sh\n' > "$T/fake/notify-send"; chmod +x "$T/fake/"*; export PATH=$T/fake:$PATH
+check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
+"$root/install.sh" 127.0.0.1 "My TV's name" >/dev/null; check install '[ $? = 0 ]'
+head -c 100000 /dev/urandom > "$T/It's a [test] & film #1.mkv"; echo secret > "$T/private.mkv"; echo sub > "$T/It's a [test] & film #1.srt"
+"$HOME/.local/bin/tvplay" "$T/It's a [test] & film #1.mkv" >/dev/null; check play '[ $? = 0 ]'
+url=$(grep -oP -- '-d \K\S+' "$ADB_LOG" | tail -1)
+base=${url%/*}
+check "full download" 'curl -s --noproxy "*" "$url" | cmp -s - "$T/It'"'"'s a [test] & film #1.mkv"'
+check "seeking (HTTP range)" '[ "$(curl -s --noproxy "*" -r 5000-5099 "$url" | wc -c)" = 100 ]'
+check "subtitles shared" 'curl -sf --noproxy "*" "${url%.mkv}.srt" >/dev/null'
+check "other files hidden" '! curl -sf --noproxy "*" "${base:?}/private.mkv"'
+check "path token needed" '! curl -sf --noproxy "*" http://127.0.0.1:8090/ >/dev/null'
+"$HOME/.local/bin/tvplay" "$T/private.mkv" >/dev/null; check "second file replaces first" '! curl -sf --noproxy "*" "$url" >/dev/null'
+url2=$(grep -oP -- '-d \K\S+' "$ADB_LOG" | tail -1); check "address stays stable" '[ "${url2%/*}" = "$base" ]'
+"$HOME/.local/bin/tvplay" --stop; check stop '! curl -s --noproxy "*" "http://127.0.0.1:8090/" >/dev/null'
+mkdir -p "$HOME/.local/state/cosmos-tv-remote"; echo "{\"$T/private.mkv\": 600}" > "$HOME/.local/state/cosmos-tv-remote/positions.json"
+"$HOME/.local/bin/tvplay" "$T/private.mkv" >/dev/null; check "continues where it was left" 'grep -q -- "--el position 595000 -p" "$ADB_LOG"'; "$HOME/.local/bin/tvplay" --stop
+"$HOME/.local/bin/tvplay" /nope 2>/dev/null; check "missing file fails" '[ $? != 0 ]'
+export XDG_RUNTIME_DIR=$T/run
+sed -i "s/^AUTO_NEXT=.*/AUTO_NEXT=no # mine/; s/^KEEP_APPS=.*/KEEP_APPS='a.b, c.d'/" "$T/.config/cosmos-tv-remote/config"
+"$root/install.sh" 127.0.0.2 >/dev/null
+check "reinstall keeps edited settings" '( . "$T/.config/cosmos-tv-remote/config"; [ "$AUTO_NEXT" = no ] && [ "$KEEP_APPS" = "a.b, c.d" ] )'
+check "reinstall keeps name, updates address" '( . "$T/.config/cosmos-tv-remote/config"; [ "$TV_NAME" = "My TV'"'"'s name" ] && [ "$TV_HOST" = 127.0.0.2 ] )'
+"$root/install.sh" --uninstall >/dev/null; check "uninstall removes our files" '[ ! -e "$HOME/.local/bin/tvplay" ]'
+printf '#!/bin/sh\ntouch "%s/ran"\n' "$T" > "$HOME/.local/bin/tvplay"; chmod +x "$HOME/.local/bin/tvplay"
+"$root/install.sh" --uninstall >/dev/null; check "uninstall leaves other files alone" '[ -e "$HOME/.local/bin/tvplay" ] && [ ! -e "$T/ran" ]'
+"$root/install.sh" 127.0.0.1 >/dev/null; "$root/install.sh" --uninstall >/dev/null
+check "uninstall restores the old file" 'grep -q "$T/ran" "$HOME/.local/bin/tvplay" && [ ! -e "$T/ran" ]'
+exit $fail

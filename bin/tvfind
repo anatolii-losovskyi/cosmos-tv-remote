@@ -1,0 +1,70 @@
+#!/usr/bin/python3
+"""cosmos-tv-remote: find Cast-capable TVs on this network.
+
+tvfind            print address, name, maker and ID of every TV
+tvfind --learn    remember the ID and the hardware address of the TV in the settings
+tvfind --update   find that TV again and save its new address
+"""
+import os, re, socket, sys, urllib.request
+from html import unescape
+
+CONF = os.path.join(os.environ.get('XDG_CONFIG_HOME') or os.path.expanduser('~/.config'), 'cosmos-tv-remote', 'config')
+
+def describe(url):
+    """Return (name, maker, ID) from the page where a TV describes itself."""
+    try: xml = urllib.request.urlopen(url, timeout=3).read(65536).decode(errors='ignore')
+    except Exception: xml = ''
+    def tag(t):
+        m = re.search(f'<{t}>(.*?)</{t}>', xml)
+        return ' '.join(unescape(m[1]).split()) if m else '?'
+    return tag('friendlyName'), tag('manufacturer'), re.sub(r'^uuid:|[^\w-]', '', tag('UDN'))
+
+def search():
+    query = ('M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: "ssdp:discover"\r\nMX: 2\r\n'
+             'ST: urn:dial-multiscreen-org:service:dial:1\r\n\r\n').encode()
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.settimeout(4)
+    found = {}
+    try:
+        for _ in range(3): sock.sendto(query, ('239.255.255.250', 1900))
+        while True:
+            data, (ip, _) = sock.recvfrom(4096)
+            m = re.search(r'(?im)^location:\s*(http://([\d.]+)[:/]\S*)', data.decode(errors='ignore'))
+            if m and m[2] == ip: found[ip] = m[1]
+    except OSError:
+        pass
+    return {ip: describe(url) for ip, url in sorted(found.items())}
+
+def setting(key):
+    with open(CONF) as f: m = re.search(rf'(?m)^{key}=([\w.-]*)$', f.read())
+    return m[1] if m else ''
+
+def save(key, value):
+    with open(CONF) as f: lines = [l for l in f.read().splitlines() if not l.startswith(key + '=')]
+    with open(CONF + '.new', 'w', opener=lambda p, fl: os.open(p, fl, 0o600)) as f:
+        f.write('\n'.join(lines + [f'{key}={value}']) + '\n')
+    os.replace(CONF + '.new', CONF)
+
+def main(mode=''):
+    if mode == '--learn':
+        ident = describe(f"http://{setting('TV_HOST')}:8008/ssdp/device-desc.xml")[2]
+        with open('/proc/net/arp') as f:   # the hardware address is needed to wake the TV
+            for row in map(str.split, f):
+                if row[0] == setting('TV_HOST') and row[3] != '00:00:00:00:00:00': save('TV_MAC', row[3].replace(':', '-'))
+        if not ident: return 'The TV did not tell its ID'
+        save('TV_ID', ident)
+    elif mode == '--update':
+        ident = setting('TV_ID')
+        if not ident: return 'The ID of the TV is not known yet'
+        for ip, about in search().items():
+            if about[2] == ident:
+                if ip != setting('TV_HOST'): save('TV_HOST', ip)
+                print(ip); return 0
+        return 'The TV was not found'
+    elif mode: return __doc__
+    else:
+        found = search()
+        for ip, about in found.items(): print(ip, *about, sep='\t')
+        if not found: return 'No TV answered. Turn it on and check that both devices are on the same network.'
+
+if __name__ == '__main__': sys.exit(main(*sys.argv[1:2]))
