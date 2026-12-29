@@ -121,6 +121,11 @@ now['time'] = time.time(); g['close'](); check('closing right after Play asks', 
 now['file'] = first; write('sessions', player(VLC, 3, 80000, 'Same')); g['refresh'].set(); wait(3); one = g['film']
 now['file'] = f'{folder}/Harry.Potter.S01E02.HEVC[y].mkv'; write('sessions', player(VLC, 3, 1000, 'Same')); g['refresh'].set(); wait(3)
 check('two episodes with one title are told apart', one.file == first and g['film'].file == now['file'])
+texts = lambda: [g['view'].coords(i)[0] for i in g['view'].find_withtag('bar') if g['view'].type(i) == 'text' and g['view'].itemcget(i, 'text') == g['title_shown'][0]]
+g['view'].delete('bar'); g['draw_title']('Short'); check('a short title stands still', len(texts()) == 1)
+g['view'].delete('bar'); long = 'The Further Adventures of a Very Long File Name 2026 1080p WEB-DL HEVC x265 5.1'; g['draw_title'](long); a = texts()
+g['title_shown'] = (long, time.monotonic() - 4); g['view'].delete('bar'); g['draw_title'](long); b = texts()
+check('a long title runs', len(a) == 2 and a[0] - b[0] > 50 * g['Z'])
 t = {'__name__': 'tvfind'}; exec(open(root_dir + '/bin/tvfind').read(), t)
 t['save']('TV_ID', 'abc-1'); t['search'] = lambda: {'9.9.9.8': ('Other', 'X', 'zzz'), '9.9.9.9': ('Cosmos', 'Vestel', 'abc-1')}
 check('the TV is found at a new address', t['main']('--update') == 0 and 'TV_HOST=9.9.9.9' in open(run + '/config').read() and "TV_NAME='My TV'" in open(run + '/config').read())

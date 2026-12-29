@@ -33,7 +33,7 @@ def face(hover):
     o.append(f'<circle cx="{cx}" cy="{cy}" r="33" fill="url(#silver)"/><circle cx="{cx}" cy="{cy}" r="30.5" fill="{"#3c3f46" if hover else "#17181b"}"/><text x="{cx}" y="{cy+6}" font-size="17" fill="#fff">OK</text>')
     disc('power', 42, 42, 21, '')
     o.append('<g fill="none" stroke="#ff4a55" stroke-width="2.8" stroke-linecap="round"><path d="M36.5 36 A8.5 8.5 0 1 0 47.5 36"/><path d="M42 31.5 V41"/></g>')
-    pill('back', 22, 268, 92, 40, 'Back'); pill('home', 226, 268, 92, 40, 'Home')
+    pill('home', 22, 268, 92, 40, 'Home'); pill('back', 226, 268, 92, 40, 'Back')
     for i, x, d in (('prev', 146, -1), ('next', 194, 1)):
         disc(i, x, 288, 21, '')
         o.append(f'<g transform="translate({x} 288) scale({d} 1)" fill="#fff" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"><path d="M-6 -6 L3 0 L-6 6 Z"/><rect x="5" y="-6" width="1.6" height="12"/></g>')
@@ -42,9 +42,9 @@ def face(hover):
     layout['play'] = [130, 382, 80, 80]
     o.append('<circle cx="170" cy="422" r="38" fill="url(#red)" stroke="#f0707a" stroke-opacity=".6"/>' + ('<circle cx="170" cy="422" r="38" fill="#fff" fill-opacity=".22"/>' if hover else '') +
              '<path d="M157 409 L172 422 L157 435 Z" fill="#fff" stroke="#fff" stroke-width="2" stroke-linejoin="round"/><rect x="177" y="409" width="4.5" height="26" rx="2" fill="#fff"/><rect x="185" y="409" width="4.5" height="26" rx="2" fill="#fff"/>')
-    for i, x, y, t in (('voldown',22,484,'Vol -'),('mute',124,484,'Mute'),('volup',226,484,'Vol +'),('subs',22,536,'Subtitles'),('stop',124,536,'Stop'),('audio',226,536,'Audio')):
+    for i, x, y, t in (('voldown',22,484,'Vol -'),('mute',124,484,'Mute'),('volup',226,484,'Vol +'),('audio',22,536,'Audio'),('stop',124,536,'Stop'),('subs',226,536,'Subtitles')):
         pill(i, x, y, 92, 42, t)
-    pill('clean', 22, 588, 194, 42, 'Close all apps'); pill('restart', 226, 588, 92, 42, 'Restart TV')
+    pill('restart', 22, 588, 92, 42, 'Restart TV'); pill('clean', 124, 588, 194, 42, 'Close all apps')
     return '\n'.join(o + ['</svg>'])
 
 for state in ('normal', 'hover'):

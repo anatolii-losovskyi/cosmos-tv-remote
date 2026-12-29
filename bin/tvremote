@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 """On-screen remote for an Android TV, controlled over ADB."""
 import fcntl, hashlib, json, math, os, queue, re, shlex, signal, socket, subprocess, sys, threading, time, tkinter as tk
-from tkinter import messagebox
+from tkinter import font as tkfont, messagebox
 
 def fail(text):
     print(text, file=sys.stderr)
@@ -118,7 +118,7 @@ def poll():
             root.deiconify(); root.lift(); root.focus_force()
         draw_bar()
     finally:
-        root.after(100, poll)
+        root.after(50, poll)
 
 def send(name, *keys):
     if jobs.qsize() >= 3: return  # a held key must not pile up commands
@@ -378,6 +378,7 @@ def look():
     if f.length <= 0 and app == VLC and now and not starting and now.get('length', 0) > 0:
         # Our own video: tvplay knows the length, so the TV has less to do while the video loads
         f.length, f.title = now['length'], os.path.splitext(os.path.basename(now.get('file', '')))[0]
+        if ' ' not in f.title: f.title = re.sub(r'[._]+', ' ', f.title)
     if (f.length <= 0 or seconds > f.length + 3) and f.tries < 4:
         f.tries += 1
         answer = ((ask_helper('info', app) or '') + '\t\t').split('\t')
@@ -462,6 +463,22 @@ def show_bar(on):
     view.move('low', 0, GAP * Z if on else -GAP * Z)
     view.configure(height=H if on else H - GAP * Z)
 
+title_font = tkfont.Font(root=root, family='Sans', size=-11 * Z)
+title_shown = ('', 0)   # (title, when it appeared)
+
+def draw_title(title):
+    """A title that fits stands still. A long one waits, then runs past from right to left."""
+    global title_shown
+    if title != title_shown[0]: title_shown = (title, time.monotonic())
+    def put(x, side): view.create_text(x, (Y - 19) * Z, text=title, anchor=side, fill='#f2f2f2', font=title_font, tags='bar')
+    width = title_font.measure(title)
+    if width <= 300 * Z: put(170 * Z, 'center'); return
+    lap = width + 50 * Z                          # the title and a gap before it comes again
+    pause = 2
+    t = (time.monotonic() - title_shown[1]) % (pause + lap / (35 * Z))
+    x = 20 * Z - max(0, t - pause) * 35 * Z       # 35 pixels a second
+    put(x, 'w'); put(x + lap, 'w')
+
 def draw_bar():
     global drag
     f = film
@@ -476,8 +493,9 @@ def draw_bar():
     x = X0 + (X1 - X0) * at_now / f.length
     rail(X0, X1, '#3b3e45'); rail(X0, x, '#e0202c')
     view.create_line(x * Z, (Y - 7) * Z, x * Z, (Y + 7) * Z, fill='#ffffff', width=6 * Z, capstyle='round', tags='bar')
+    draw_title(f.title)
     def cut(text, n): return text if len(text) <= n else text[:n - 1] + '…'
-    for x, y, text, side, color in ((170, Y - 19, cut(f.title, 44), 'center', '#f2f2f2'), (170, Y + 19, cut(f.artist, 26), 'center', '#8b8f98'),
+    for x, y, text, side, color in ((170, Y + 19, cut(f.artist, 26), 'center', '#8b8f98'),
                                     (X0 - 4, Y + 19, hms(at_now), 'w', '#c9ccd2'), (X1 + 4, Y + 19, hms(f.length), 'e', '#c9ccd2')):
         view.create_text(x * Z, y * Z, text=text, anchor=side, fill=color, font=('Sans', -11 * Z), tags='bar')
 
