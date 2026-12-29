@@ -130,39 +130,60 @@ EOS
 )
 # VLC does not look for subtitles next to a video from the network, so copy the best file to the TV
 if [ "$SUBTITLES" != no ]; then
-    sub=$(python3 - "$file" "$SUBTITLES" <<'EOS'
+    copy="$STATE/subtitles.$$"
+    sub=$(python3 - "$file" "$SUBTITLES" "$copy" <<'EOS'
 import os, re, sys
-video, wanted = os.path.abspath(sys.argv[1]), [w.strip().lower() for w in sys.argv[2].split(',') if w.strip()]
+video, wanted, copy = os.path.abspath(sys.argv[1]), re.split(r'[\s,]+', sys.argv[2].lower().strip(' ,')), sys.argv[3]
 folder, name = os.path.split(video)
-stem = os.path.splitext(name)[0]
+stem = os.path.splitext(name)[0].lower()
 kinds, videos = ('.srt', '.ass', '.ssa', '.vtt'), ('.mkv', '.mp4', '.avi', '.m4v', '.mov', '.webm', '.ts')
+groups = [g.split() for g in ('en eng english', 'uk ukr ukrainian ua', 'ru rus russian', 'sq sqi alb albanian', 'cs ces cze czech',
+          'pl pol polish', 'de deu ger german', 'fr fra fre french', 'es spa spanish', 'it ita italian', 'pt por portuguese')]
 def names(d):
     try: return sorted(n for n in os.listdir(d) if not n.startswith('.'))
     except OSError: return []
-found = [(os.path.join(folder, n), n[len(stem):]) for n in names(folder)
-         if n.lower().endswith(kinds) and (n.startswith(stem + '.') or n.startswith(stem + '_'))]
+def belongs(n, s): return n.lower().startswith((s + '.', s + '_'))
+here = names(folder)
+others = [os.path.splitext(n)[0].lower() for n in here if n.lower().endswith(videos)]
+longer = [o for o in others if o != stem and belongs(o, stem)]   # Film.2.srt belongs to Film.2.mp4, not to Film.mp4
+found = [(os.path.join(folder, n), n[len(stem):]) for n in here
+         if n.lower().endswith(kinds) and belongs(n, stem) and not any(belongs(n, o) for o in longer)]
 if not found:   # many downloads keep them in a folder: Subs/2_English.srt, or Subs/<episode>/2_English.srt
-    alone = sum(n.lower().endswith(videos) for n in names(folder)) == 1
-    for d in names(folder):
+    for d in here:
         if d.lower() in ('subs', 'sub', 'subtitles'):
-            for place in [os.path.join(folder, d, stem)] + ([os.path.join(folder, d)] if alone else []):
+            top = os.path.join(folder, d)
+            for place in [os.path.join(top, n) for n in names(top) if n.lower() == stem] + ([top] if len(others) == 1 else []):
                 found += [(os.path.join(place, n), n) for n in names(place) if n.lower().endswith(kinds)]
+def words(item): return set(re.findall(r'[^\W\d_]+', os.path.splitext(item[1])[0].lower()))
+def same(w): return next((g for g in groups if w in g), [w])
 def rank(item):
-    words = re.findall(r'[^\W\d_]+', os.path.splitext(item[1])[0].lower())
-    language = next((i for i, w in enumerate(wanted) if any(x.startswith(w) for x in words)), len(wanted))
-    return bool({'forced'} & set(words)), bool(words) and language, bool({'sdh', 'cc'} & set(words)), item[0]
-if found: sys.stdout.buffer.write(os.fsencode(min(found, key=rank)[0]))
+    w = words(item)
+    language = next((i for i, x in enumerate(wanted) if w & set(same(x))), len(wanted)) if w else 0
+    return 'forced' in w, language, bool({'sdh', 'cc', 'hi'} & w), [int(x) for x in re.findall(r'\d+', item[1])], item[0]
+if found:
+    best = min(found, key=rank)
+    with open(best[0], 'rb') as f: data = f.read(20_000_000)
+    try: data.decode('utf-8')
+    except UnicodeDecodeError:   # an old Windows encoding: VLC on the TV expects UTF-8
+        known = words(best)
+        old = next((c for c, l in (('cp1251', 'uk ru'), ('cp1250', 'cs pl'), ('cp1252', 'en de fr es it pt')) if any(known & set(same(x)) for x in l.split())), None)
+        if old and data[:2] not in (b'\xff\xfe', b'\xfe\xff'): data = data.decode(old, 'replace').encode()
+    with open(copy, 'wb') as f: f.write(data)
+    sys.stdout.buffer.write(os.fsencode(best[0]))
 EOS
 )
-    if [ -n "$sub" ]; then
+    if [ -n "$sub" ] && ours; then
         kind=${sub##*.}; kind=${kind,,}
         tv "rm -f $TV_SUB.*" >/dev/null
-        if timeout 20 adb -s "$serial" push "$sub" "$TV_SUB.$kind" >/dev/null 2>&1 </dev/null; then
+        if timeout 20 adb -s "$serial" push "$copy" "$TV_SUB.$kind" >/dev/null 2>&1 </dev/null; then
             tv chmod 644 "$TV_SUB.$kind" >/dev/null
             extra+=" --es subtitles_location $TV_SUB.$kind"
             echo "Subtitles: ${sub##*/}"
+        else
+            echo "Could not copy the subtitles to the TV" >&2
         fi
     fi
+    rm -f "$copy"
 fi
 # Another video may have been chosen meanwhile, or Stop pressed
 ours || { echo "Cancelled"; exit 0; }
