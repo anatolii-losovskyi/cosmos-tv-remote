@@ -165,7 +165,7 @@ The pictures of the remote are drawn by `assets/build.py`. Edit it, run it (it n
 | Player on the TV | VLC for Android |
 | Laptop | Ubuntu, GNOME Files, connected over Wi-Fi |
 
-Playing files, sound, the basic buttons, the seek bar, previous and next, the automatic next episode, Close all apps and Power have been used on this TV. Continuing where you left off, closing apps before a video, finding the TV at a new address and Restart TV have only been tested with a simulated TV.
+All features have been used on this TV, except two: finding the TV at a new address has only been tested with a simulated TV, and loading subtitle files automatically has not been tested.
 
 Other Android TVs with VLC may work, but have not been tested.
 
