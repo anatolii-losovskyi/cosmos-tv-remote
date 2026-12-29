@@ -109,6 +109,10 @@ Tabs and screens arrive with a delay and can stutter. Protected video, such as N
 
 If the TV is not in the list, check that both devices are on the same network and that the TV is on.
 
+## Is the TV itself slow?
+
+See [Make a slow Android TV faster](docs/speed-up-tv.md): how to find the cause, what is safe to turn off and how to undo it.
+
 ## Problems and ideas
 
 Open an [issue](https://github.com/anatolii-losovskyi/cosmos-tv-remote/issues). Include your TV model, Ubuntu version and the text at the bottom of the remote. Leave out addresses and file names.
