@@ -6,7 +6,7 @@ CONF="${XDG_CONFIG_HOME:-$HOME/.config}/cosmos-tv-remote/config"
 STATE="${XDG_RUNTIME_DIR:-$HOME/.cache}/cosmos-tv-remote"
 LOG="$STATE/rclone.log"
 TV_HOST=""; TV_PORT=5555; HTTP_PORT=8090; TOKEN=""
-CLOSE_APPS_FIRST=yes; KEEP_APPS=com.spotify.tv.android
+CLOSE_APPS_FIRST=yes; KEEP_APPS=""
 # shellcheck source=/dev/null
 [ -r "$CONF" ] && . "$CONF"
 

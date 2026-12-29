@@ -62,7 +62,7 @@ if not name:   # keep the name from the last install, then the one the TV report
     name = name or foundname or 'Android TV'
 with open(path, 'w') as f:
     f.write(f'TV_NAME={shlex.quote(name)}\nTV_HOST={ip}\nTV_PORT={keep("TV_PORT", "5555")}\n'
-            f'HTTP_PORT={keep("HTTP_PORT", "8090")}\nTOKEN={keep("TOKEN", secrets.token_hex(8))}\nAUTO_NEXT={keep("AUTO_NEXT", "yes")}\nCLOSE_APPS_FIRST={keep("CLOSE_APPS_FIRST", "yes")}\nKEEP_APPS={keep("KEEP_APPS", "com.spotify.tv.android")}\n')
+            f'HTTP_PORT={keep("HTTP_PORT", "8090")}\nTOKEN={keep("TOKEN", secrets.token_hex(8))}\nAUTO_NEXT={keep("AUTO_NEXT", "yes")}\nCLOSE_APPS_FIRST={keep("CLOSE_APPS_FIRST", "yes")}\nKEEP_APPS={keep("KEEP_APPS", "")}\n')
     same = re.search(rf'(?m)^TV_HOST={re.escape(ip)}$', old)
     ident = re.search(r'(?m)^TV_ID=([\w-]+)$', old)
     if same and ident: f.write(f'TV_ID={ident[1]}\n')

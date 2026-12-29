@@ -83,8 +83,8 @@ check('next episode starts at the end', played == [f'{folder}/Harry.Potter.S01E0
 write('sessions', player(VLC, 3, 50000, 'S01E01')); g['refresh'].set(); wait(3)
 g['clean'](); wait(0.5); check('closing apps asks first during a video', 'kill-all' not in log())
 g['clean'](); wait(6, lambda: 'Free memory' in g['status'].get()); last = [l for l in log().splitlines() if 'kill-all' in l][-1]
-check('only running user apps are closed', 'stop org.videolan.vlc;' in last and 'stop com.google.android.youtube.tv;' in last and last.count('force-stop') == 2)
-check('free memory is shown', g['status'].get() == 'Closed 2 apps. Free memory: 400 → 600 MB'); check('nothing starts after closing', len(played) == 1)
+check('only running user apps are closed', 'stop org.videolan.vlc;' in last and 'stop com.google.android.youtube.tv;' in last and 'stop com.spotify.tv.android;' in last and last.count('force-stop') == 3)
+check('free memory is shown', g['status'].get() == 'Closed 3 apps. Free memory: 400 → 600 MB'); check('nothing starts after closing', len(played) == 1)
 g['restart'](); wait(0.5); one = log().count(' reboot'); g['restart'](); wait(8, lambda: ' reboot' in log()); wait(0.5)
 lines = log().splitlines(); where = lambda t: max(i for i, l in enumerate(lines) if t in l)
 check('restart closes apps first', where('kill-all') < where(' reboot') and log().count('kill-all') == 2)

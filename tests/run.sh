@@ -17,7 +17,7 @@ head -c 100000 /dev/urandom > "$T/It's a [test] & film #1.mkv"; echo secret > "$
 url=$(grep -oP -- '-d \K\S+' "$ADB_LOG" | tail -1)
 base=${url%/*}
 check "full download" 'curl -s --noproxy "*" "$url" | cmp -s - "$T/It'"'"'s a [test] & film #1.mkv"'
-check "other apps closed first, not VLC or Spotify" 'grep kill-all "$ADB_LOG" | grep -q "force-stop com.disney.disneyplus" && ! grep -qE "force-stop (org|com.spotify)" "$ADB_LOG"'
+check "other apps closed first, not VLC" 'grep kill-all "$ADB_LOG" | grep "force-stop com.disney.disneyplus" | grep -q "force-stop com.spotify" && ! grep -q "force-stop org" "$ADB_LOG"'
 check "seeking (HTTP range)" '[ "$(curl -s --noproxy "*" -r 5000-5099 "$url" | wc -c)" = 100 ]'
 check "subtitles shared" 'curl -sf --noproxy "*" "${url%.mkv}.srt" >/dev/null'
 check "other files hidden" '! curl -sf --noproxy "*" "${base:?}/private.mkv"'
