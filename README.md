@@ -48,7 +48,7 @@ Replace `192.168.1.50` with the address of your TV, which the installer shows. D
 
 - **Play a video:** right-click it in Files, then **Scripts > Play on TV**. The remote opens by itself.
 - **Jump to any part:** click or drag the bar on the remote. It appears when an app on the TV plays something and reports its length. That includes VLC and, if they report it, apps such as YouTube.
-- **Previous and next:** for a video from the laptop they open the previous or next episode in the same folder, found by names such as `S01E02` or `1x02`. In other apps, such as YouTube or Spotify, they change the track.
+- **Previous and next:** for a video from the laptop they open the previous or next episode in the same folder, found by names such as `S01E02` or `1x02`. In other apps, such as YouTube, they send the usual previous and next keys.
 - **Next episode by itself:** when an episode ends, the next one starts if the remote window is open. To turn this off, set `AUTO_NEXT=no` in the settings.
 - **Continue watching:** a video starts again where you left it, if the remote window was open. To watch from the beginning, drag the bar to the start.
 - **Free memory before a video:** running apps are closed before **Play on TV** starts a video, except VLC. To turn this off, set `CLOSE_APPS_FIRST=no` in the settings.
