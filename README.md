@@ -46,13 +46,15 @@ Replace `192.168.1.50` with the address of your TV, which the installer shows. D
 
 ## 4. Use it
 
+Settings mentioned below are in one file. Open it with `xdg-open ~/.config/cosmos-tv-remote/config`, then close and reopen the remote.
+
 - **Play a video:** right-click it in Files, then **Scripts > Play on TV**. The remote opens by itself.
-- **Jump to any part:** click or drag the bar on the remote. It appears when an app on the TV plays something and reports its length. That includes VLC and, if they report it, apps such as YouTube.
+- **Jump to any part:** click or drag the bar on the remote. It appears when an app on the TV plays something and reports its length. That includes VLC and, if they report it, apps such as YouTube. If you pause with the TV's own remote, the bar can take up to 20 seconds to notice.
 - **Previous and next:** for a video from the laptop they open the previous or next episode in the same folder, found by names such as `S01E02` or `1x02`. In other apps they send the usual previous and next keys, which work in YouTube, for example.
-- **Next episode by itself:** when an episode ends, the next one starts if the remote window is open. To turn this off, set `AUTO_NEXT=no` in the settings.
+- **Next episode by itself:** when an episode ends, the next one starts if the remote window is open. To turn this off, set `AUTO_NEXT=no`.
 - **Continue watching:** a video starts again where you left it, if the remote window was open. To watch from the beginning, drag the bar to the start.
-- **Free memory before a video:** running apps are closed before **Play on TV** starts a video, except VLC. To turn this off, set `CLOSE_APPS_FIRST=no` in the settings.
-- **Close all apps:** (a second click is needed while something plays) goes to the home screen, closes the apps you installed and common ones such as YouTube and Netflix, and shows the free memory before and after. System parts are not touched. To keep an app open, add its ID to `KEEP_APPS` in the settings, for example `KEEP_APPS=com.google.android.youtube.tv`. Separate several with commas.
+- **Free memory before a video:** running apps are closed before **Play on TV** starts a video, except VLC. This includes a VPN, another home screen or a button-mapping app that you installed: add those to `KEEP_APPS`. To turn this off, set `CLOSE_APPS_FIRST=no`.
+- **Close all apps:** (a second click is needed while something plays) goes to the home screen, closes the apps you installed and common ones such as YouTube and Netflix, and shows the free memory before and after. System parts are not touched. To keep an app open, add its ID to `KEEP_APPS`, for example `KEEP_APPS=com.google.android.youtube.tv`. Separate several with commas, without spaces.
 - **Power:** the round button at the top left turns the screen off and on. Turning on works only if the TV keeps its network on in standby or supports Wake-on-LAN. Look for a setting such as networked standby on the TV; a cable is more reliable than Wi-Fi.
 - **Restart TV:** click twice. It closes all apps first, so that fewer of them start again by themselves. If the remote cannot connect afterwards, check that USB debugging is still on.
 - **Subtitles:** a subtitle file with the same name next to the video is shared too, but loading it automatically has not been tested.
@@ -80,7 +82,23 @@ The laptop does not go to sleep by itself while a file is shared, for up to 6 ho
 | VLC opens, but there is no video | If a firewall is on, allow the TV: `sudo ufw allow from TV_IP to any port 8090 proto tcp` |
 | **Play on TV** is missing | Open `~/.local/share/nautilus/scripts` once in Files |
 
-Settings are in `~/.config/cosmos-tv-remote/config`.
+## Update
+
+Run this in the `cosmos-tv-remote` folder. An open remote window is closed, and your settings are kept.
+
+```bash
+git pull && ./install.sh
+```
+
+## Remove
+
+This also deletes your settings and saved positions.
+
+```bash
+./install.sh --uninstall
+```
+
+Then turn off USB debugging on the TV.
 
 ## Security
 
@@ -90,29 +108,13 @@ Settings are in `~/.config/cosmos-tv-remote/config`.
 - Only the chosen video and its subtitles are shared, read-only, at a random address. The connection is not encrypted, so use this on a network you trust.
 - To continue videos, the names and positions of files you watched are kept on the laptop in `~/.local/state/cosmos-tv-remote/positions.json`. Delete it to forget them.
 
-## Show a Chrome tab or the whole screen
-
-This does not need the scripts or USB debugging. It uses Google Cast, which is built into Chrome and many Android TVs.
-
-1. In Chrome, open the **⋮** menu and choose **Cast**. It can be inside **Save and share**.
-2. Click **Sources** and choose **Cast tab** or **Cast screen**.
-3. Choose your TV, for example **Cosmos**. For the whole screen, Ubuntu also asks what to share.
-4. To stop, click the Cast icon in Chrome and choose **Stop casting**.
-
-| What you want to show | Best way |
-|---|---|
-| YouTube | The Cast button in the video itself: the TV plays it directly |
-| A website, photos, slides | Cast tab |
-| Another program | Cast screen |
-| A video file on the laptop | **Play on TV** from this project |
-
-Tabs and screens arrive with a delay and can stutter. Protected video, such as Netflix, may show a black picture. Sound may be missing when you cast the whole screen on Linux.
-
-If the TV is not in the list, check that both devices are on the same network and that the TV is on.
-
 ## Is the TV itself slow?
 
 See [Make a slow Android TV faster](docs/speed-up-tv.md): how to find the cause, what is safe to turn off and how to undo it.
+
+## Show a browser tab or the whole screen
+
+Chrome can do that by itself: see [how to cast](docs/cast.md).
 
 ## Problems and ideas
 
@@ -123,24 +125,6 @@ Open an [issue](https://github.com/anatolii-losovskyi/cosmos-tv-remote/issues). 
 - [catt](https://github.com/skorokithakis/catt) needs no developer mode and is simpler if your files play over Cast. This project helps when they do not, for example when there is no sound, because VLC decodes the file.
 - A DLNA or SMB share opened in VLC on the TV also avoids developer mode. You then pick files with the TV remote.
 - The Google TV phone app or [androidtvremote2](https://github.com/tronikos/androidtvremote2) can control the TV without USB debugging, but they do not play files from the laptop.
-
-## Update
-
-Close the remote window, then run this in the `cosmos-tv-remote` folder. Your settings are kept.
-
-```bash
-git pull && ./install.sh
-```
-
-## Remove
-
-Close the remote window first. This also deletes your settings and saved positions.
-
-```bash
-./install.sh --uninstall
-```
-
-Then turn off USB debugging on the TV.
 
 ## Tests
 

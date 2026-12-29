@@ -2,7 +2,7 @@
 
 These steps were used on one TV: a Hitachi on the Vestel Cosmos platform (`Cosmos170`, device `yeoksam`), Android TV 11, 1.3 GB RAM. Similar TVs are sold under other names, such as Toshiba and JVC. On a different TV some app IDs will not exist or may do something else, so check before you turn anything off.
 
-Nothing here changes the firmware, and every step can be undone. If the TV is not yours, ask the owner first.
+Nothing here changes the firmware. Everything except removing apps can be undone with a command; a removed app must be installed and signed in to again. If the TV is not yours, ask the owner first.
 
 ## Before you start
 
@@ -107,7 +107,7 @@ adb -s $TV uninstall com.example.app
 
 This is not an exact comparison, because the restart alone explains part of it. Spotify and VLC were open in the second measurement.
 
-The gain is real but limited: nothing adds memory to the TV. If it is still too slow, a separate TV box or stick helps more than further cleaning.
+The gain in these numbers is small, and the restart may explain it. Nothing adds memory to the TV. If it is still too slow, a separate TV box or stick helps more than further cleaning.
 
 ## Firmware
 

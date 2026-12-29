@@ -125,6 +125,8 @@ def send(name, *keys):
     status.set(name + '…'); jobs.put((name, 'input keyevent ' + ' '.join(map(str, keys))))
 
 def stop():
+    f, now = film, shared()
+    if f and now and f.file: remember(f.file, f.position(), f.length)
     send('Stopped', 86)
     subprocess.Popen([os.path.join(os.path.dirname(os.path.realpath(__file__)), 'tvplay'), '--stop'])
 
@@ -144,12 +146,15 @@ class Film:
         self.app, self.key, self.length, self.title, self.artist = app, key, 0, '', ''
         self.set(0, 0); self.tries = 0; self.file = ''
     def set(self, seconds, speed): self.clock = (seconds, speed, time.monotonic())
-    def raw(self): return self.clock[0] + (time.monotonic() - self.clock[2]) * self.clock[1]
+    def raw(self):
+        # Count on for 30 seconds at most: without a new report the TV may be off
+        return self.clock[0] + min(time.monotonic() - self.clock[2], 30) * self.clock[1]
     def position(self): return max(0, min(self.raw(), self.length))
     def ended(self):
-        # Only trust a fresh report: the TV may have been off since the last one
-        fresh = time.monotonic() - self.clock[2] < 30
-        return self.length > 0 and self.clock[1] > 0 and fresh and self.raw() >= self.length - 12
+        # The last report must be fresh and close to the end: guessing would also
+        # take leaving VLC during the credits for the end
+        fresh = time.monotonic() - self.clock[2] < 45
+        return self.length > 0 and self.clock[1] > 0 and fresh and self.clock[0] >= self.length - 15
 
 def shared():
     """What tvplay shares now, or None. Its server must still be running."""
@@ -243,9 +248,10 @@ def start(file):
     if starting: return
     starting = True
     def go():
-        global starting
+        global starting, film
         try: error = play(file)
         except Exception as e: error = str(e)[:70]
+        if not error: film = None   # what was known belongs to the old video
         starting = False
         results.put('Error: ' + error if error else 'Playing')
         refresh.set()
@@ -417,7 +423,10 @@ def watch():
             running = f and f.length > 0 and f.clock[1]
             # The bar moves by itself between reports, so ask a slow TV rarely while a video plays
             wait = 2 if again else 20 if running else 3 if soon else 10
-            if ok and running: wait = max(2, min(wait, int(f.length - f.raw()) + 1))
+            if ok and running:   # be there about 12 seconds before the end, and right after it
+                left = f.length - f.raw()
+                wait = max(2, min(wait, int(left - 12) if left > 15 else int(left) + 1))
+            elif not ok and f and time.monotonic() - f.clock[2] < 30: wait = 3
             again = False
             for _ in range(wait):
                 if refresh.wait(1): time.sleep(0.4); again = True; break
@@ -487,16 +496,22 @@ def draw_title(title):
     put(x, 'w'); put(x + lap, 'w')
     for x, strip in sides: view.create_image(x * Z, (Y - 29) * Z, image=strip, anchor='nw', tags='bar')
 
+drawn = None      # what the bar shows, to draw only changes
 def draw_bar():
-    global drag
+    global drag, drawn
     f = film
-    view.delete('bar')
     if not f or f.length <= 0:
-        drag = None
+        drag = drawn = None
+        view.delete('bar')
         show_bar(False)
         return
     show_bar(True)
     at_now = f.position() if drag is None else min(drag, f.length)
+    runs = title_font.measure(f.title) > (340 - 2 * EDGE) * Z
+    look_now = (f.title, f.artist, f.length, int(at_now), int((X1 - X0) * Z * at_now / f.length))
+    if look_now == drawn and not runs: return
+    drawn = look_now
+    view.delete('bar')
     def rail(a, b, color): view.create_line(a * Z, Y * Z, b * Z, Y * Z, fill=color, width=6 * Z, capstyle='round', tags='bar')
     x = X0 + (X1 - X0) * at_now / f.length
     rail(X0, X1, '#3b3e45'); rail(X0, x, '#e0202c')

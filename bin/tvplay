@@ -30,10 +30,19 @@ stop_server() {
     rm -rf "$STATE/share" "$STATE/now.json"
 }
 
-[ "${1:-}" = "--stop" ] && { stop_server; exit 0; }
+# Starting and stopping the server take turns, so that two quick choices do not mix
+take_turn() {
+    mkdir -p "$STATE" && chmod 700 "$STATE" && [ -O "$STATE" ] || die "Cannot use $STATE"
+    exec 9> "$STATE/lock"
+    flock -w 20 9 || die "Another video is still starting"
+}
+end_turn() { exec 9>&-; }
+ours() { [ "$(cat "$STATE/pid" 2>/dev/null)" = "$server" ]; }   # not stopped or replaced meanwhile
+
+[ "${1:-}" = "--stop" ] && { take_turn; stop_server; exit 0; }
 [ $# -eq 1 ] || { echo "Usage: tvplay FILE | tvplay --stop | tvplay --close-apps" >&2; exit 2; }
 [ -n "$TV_HOST" ] || die "TV address is not set. Edit $CONF"
-for c in timeout adb rclone python3 curl; do command -v "$c" >/dev/null || die "$c is not installed"; done
+for c in timeout flock adb rclone python3 curl; do command -v "$c" >/dev/null || die "$c is not installed"; done
 if [ "$1" != "--close-apps" ]; then
     file=$(realpath -- "$1" 2>/dev/null) && [ -f "$file" ] || die "File not found: $1"
 fi
@@ -79,7 +88,7 @@ fi
 [[ "$(tv pm path org.videolan.vlc)" = *package:* ]] || die "VLC is not installed on the TV"
 ip=$(ip -4 route get "$TV_HOST" | grep -oP 'src \K\S+') || die "No route to $TV_HOST"
 
-mkdir -p "$STATE" && chmod 700 "$STATE" && [ -O "$STATE" ] || die "Cannot use $STATE"
+take_turn
 stop_server
 mkdir "$STATE/share"
 # Share only this video and subtitles with the same name, under an unguessable path
@@ -95,7 +104,7 @@ urlname=$(python3 -c 'import os, sys, urllib.parse as u; print(u.quote(os.fsenco
 [ -n "$urlname" ] || die "Cannot use this file name"
 url="http://$ip:$HTTP_PORT/$token/$urlname"
 setsid nohup rclone serve http "$STATE/share" --addr "$ip:$HTTP_PORT" --baseurl "/$token" \
-    --read-only --copy-links >"$LOG" 2>&1 </dev/null &
+    --read-only --copy-links >"$LOG" 2>&1 </dev/null 9>&- &
 server=$!
 echo $server > "$STATE/pid"
 ok=
@@ -104,6 +113,7 @@ for _ in $(seq 1 25); do
     sleep 0.2
 done
 [ -n "$ok" ] || { stop_server; die "File server did not start. See $LOG"; }
+end_turn
 
 # A paused VLC ignores a new video, so close it first
 if tv dumpsys media_session | grep -A 9 'package=org.videolan.vlc' | grep -q 'PlaybackState {state=2,'; then
@@ -121,10 +131,12 @@ try:
 except (OSError, ValueError, KeyError, TypeError): pass
 EOS
 )
+# Another video may have been chosen meanwhile, or Stop pressed
+ours || { echo "Cancelled"; exit 0; }
 # shellcheck disable=SC2086
 tv input keyevent 224 >/dev/null   # wake the screen
 out=$(tv am start -a android.intent.action.VIEW -d "$url" -t 'video/*' $extra -p org.videolan.vlc) || out="Error: no answer from the TV"
-case "$out" in *Error*) stop_server; die "VLC did not start: $out";; esac
+case "$out" in *Error*) take_turn; ours && stop_server; end_turn; die "VLC did not start: $out";; esac
 echo "Playing on TV: $name"
 
 # Keep the laptop awake while the file is shared, for 6 hours at most
@@ -135,7 +147,7 @@ fi
 
 # Tell the remote what is shared. The length is only needed if the TV does not report it
 seconds=$(timeout 20 ffprobe -v error -show_entries format=duration -of csv=p=0 "$file" 2>/dev/null </dev/null)
-[ "$(cat "$STATE/pid" 2>/dev/null)" = "$server" ] || exit 0   # stopped or replaced meanwhile
+ours || exit 0   # stopped or replaced meanwhile
 python3 -c 'import json, os, sys, time
 path, url, server, length, file = sys.argv[1:]
 try: length = float(length)

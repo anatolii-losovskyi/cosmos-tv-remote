@@ -8,7 +8,17 @@ apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 data="${XDG_DATA_HOME:-$HOME/.local/share}/cosmos-tv-remote"
 menu="${XDG_DATA_HOME:-$HOME/.local/share}/nautilus/scripts"
 
+close_remote() {   # an open window would keep running the old version
+    local lock="${XDG_RUNTIME_DIR:-$HOME}/.tvremote.lock" pid
+    [ -s "$lock" ] || return 0
+    pid=$(cat "$lock")
+    if [[ "$pid" =~ ^[0-9]+$ ]] && tr '\0' ' ' 2>/dev/null < "/proc/$pid/cmdline" | grep -q tvremote; then
+        kill "$pid" 2>/dev/null && echo "Closed the open remote window."
+    fi
+    return 0
+}
 if [ "${1:-}" = "--uninstall" ]; then
+    close_remote
     for f in "$bin/tvplay" "$bin/tvremote" "$bin/tvfind"; do   # touch only our own files
         if [ -f "$f" ] && grep -q cosmos-tv-remote "$f"; then
             [ "$f" != "$bin/tvplay" ] || "$f" --stop || true
@@ -44,6 +54,7 @@ mkdir -p "$bin" "$conf" "$apps" "$data" "$menu"
 for f in "$bin/tvplay" "$bin/tvremote" "$bin/tvfind"; do   # keep files that are not ours
     if [ -e "$f" ] && ! grep -q cosmos-tv-remote "$f"; then mv "$f" "$f.bak"; echo "Kept your old $f as $f.bak"; fi
 done
+close_remote
 install -m 755 "$here/bin/tvplay" "$here/bin/tvremote" "$here/bin/tvfind" "$bin/"
 /usr/bin/python3 - "$conf/config" "$name" "$ip" "${foundname:-}" <<'EOS'
 import re, secrets, shlex, sys
@@ -89,4 +100,4 @@ Categories=AudioVideo;
 StartupWMClass=Tvremote
 EOS
 echo "Installed. Right-click a video in Files > Scripts > Play on TV, or open \"TV Remote\" from the app menu."
-echo "First time? Turn the TV on, run: adb connect $ip:5555, and allow this computer on the TV."
+echo "First time? Turn the TV on, run: adb connect $ip:$(sed -n 's/^TV_PORT=//p' "$conf/config"), and allow this computer on the TV."

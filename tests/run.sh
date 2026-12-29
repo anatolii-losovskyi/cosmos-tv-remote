@@ -24,6 +24,10 @@ check "other files hidden" '! curl -sf --noproxy "*" "${base:?}/private.mkv"'
 check "path token needed" '! curl -sf --noproxy "*" http://127.0.0.1:8090/ >/dev/null'
 "$HOME/.local/bin/tvplay" "$T/private.mkv" >/dev/null; check "second file replaces first" '! curl -sf --noproxy "*" "$url" >/dev/null'
 url2=$(grep -oP -- '-d \K\S+' "$ADB_LOG" | tail -1); check "address stays stable" '[ "${url2%/*}" = "$base" ]'
+cp "$T/fake/adb" "$T/adb.bak"; sed -i 's/\*force-stop\*) echo/*force-stop*) sleep 2; echo/' "$T/fake/adb"; : > "$ADB_LOG"
+"$HOME/.local/bin/tvplay" "$T/It's a [test] & film #1.mkv" >/dev/null & sleep 1; "$HOME/.local/bin/tvplay" "$T/private.mkv" >/dev/null; wait
+check "of two quick choices only the last one starts" '[ "$(grep -c "am start" "$ADB_LOG")" = 1 ] && grep "am start" "$ADB_LOG" | grep -q private'
+cp "$T/adb.bak" "$T/fake/adb"
 "$HOME/.local/bin/tvplay" --stop; check stop '! curl -s --noproxy "*" "http://127.0.0.1:8090/" >/dev/null'
 mkdir -p "$HOME/.local/state/cosmos-tv-remote"; echo "{\"$T/private.mkv\": 600}" > "$HOME/.local/state/cosmos-tv-remote/positions.json"
 "$HOME/.local/bin/tvplay" "$T/private.mkv" >/dev/null; check "continues where it was left" 'grep -q -- "--el position 595000 -p" "$ADB_LOG"'; "$HOME/.local/bin/tvplay" --stop
@@ -33,7 +37,8 @@ sed -i "s/^AUTO_NEXT=.*/AUTO_NEXT=no # mine/; s/^KEEP_APPS=.*/KEEP_APPS='a.b, c.
 "$root/install.sh" 127.0.0.2 >/dev/null
 check "reinstall keeps edited settings" '( . "$T/.config/cosmos-tv-remote/config"; [ "$AUTO_NEXT" = no ] && [ "$KEEP_APPS" = "a.b, c.d" ] )'
 check "reinstall keeps name, updates address" '( . "$T/.config/cosmos-tv-remote/config"; [ "$TV_NAME" = "My TV'"'"'s name" ] && [ "$TV_HOST" = 127.0.0.2 ] )'
-"$root/install.sh" >/dev/null; check "update without an address" '[ $? = 0 ] && grep -q "^TV_HOST=127.0.0.2$" "$T/.config/cosmos-tv-remote/config"'
+bash -c 'exec -a tvremote sleep 60' & old=$!; echo $old > "$XDG_RUNTIME_DIR/.tvremote.lock"; sleep 0.3
+"$root/install.sh" >/dev/null; up=$?; sleep 0.3; check "update closes the old window" "! kill -0 $old 2>/dev/null"; (exit $up); check "update without an address" '[ $? = 0 ] && grep -q "^TV_HOST=127.0.0.2$" "$T/.config/cosmos-tv-remote/config"'
 "$root/install.sh" --uninstall >/dev/null; check "uninstall removes our files" '[ ! -e "$HOME/.local/bin/tvplay" ]'
 printf '#!/bin/sh\ntouch "%s/ran"\n' "$T" > "$HOME/.local/bin/tvplay"; chmod +x "$HOME/.local/bin/tvplay"
 "$root/install.sh" --uninstall >/dev/null; check "uninstall leaves other files alone" '[ -e "$HOME/.local/bin/tvplay" ] && [ ! -e "$T/ran" ]'
