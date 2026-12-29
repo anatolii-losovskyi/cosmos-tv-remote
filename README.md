@@ -76,6 +76,7 @@ The laptop does not go to sleep by itself while a file is shared, for up to 6 ho
 | It worked yesterday, but not today | The scripts look for the TV again if its address changes, which can take up to a minute. If that does not help, run `./bin/tvfind`, then `./install.sh NEW_IP` |
 | `Cannot reach the TV` | Wake the TV with its own remote and try again |
 | `tvfind` finds nothing | Check that both devices are on the same network. A firewall on the laptop can also block the answers: use the address from the TV settings |
+| The video sometimes stutters | In VLC on the TV, set **Settings > Advanced > Network caching value** to `5000`. Use 5 GHz Wi-Fi or a cable for the laptop. If the same file also stutters from a USB stick, the TV is too slow for it |
 | VLC opens, but there is no video | If a firewall is on, allow the TV: `sudo ufw allow from TV_IP to any port 8090 proto tcp` |
 | **Play on TV** is missing | Open `~/.local/share/nautilus/scripts` once in Files |
 

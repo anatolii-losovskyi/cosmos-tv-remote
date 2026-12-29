@@ -7,7 +7,7 @@ unset DISPLAY WAYLAND_DISPLAY; mkdir -p "$T/fake" "$T/run"; fail=0
 cat > "$T/fake/adb" <<'EOS'
 #!/bin/bash
 echo "$*" >> "$ADB_LOG"
-case "$*" in *"echo ready"*) echo ready;; *"pm path"*) echo package:/x;; *"packages -3"*) printf "MemAvailable: 409600 kB\npackage:org.videolan.vlc\npackage:com.spotify.tv.android\npackage:com.disney.disneyplus\n---\norg.videolan.vlc\ncom.spotify.tv.android\ncom.disney.disneyplus\n";; *kill-all*) echo "MemAvailable: 512000 kB";; esac
+case "$*" in *"echo ready"*) echo ready;; *"pm path"*) echo package:/x;; *"packages -3"*) printf "MemAvailable: 409600 kB\npackage:org.videolan.vlc\npackage:com.spotify.tv.android\npackage:com.disney.disneyplus\n---\norg.videolan.vlc\ncom.spotify.tv.android\ncom.disney.disneyplus\n";; *force-stop*) echo "MemAvailable: 512000 kB";; esac
 EOS
 printf '#!/bin/sh\n' > "$T/fake/notify-send"; chmod +x "$T/fake/"*; export PATH=$T/fake:$PATH
 check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
@@ -17,7 +17,7 @@ head -c 100000 /dev/urandom > "$T/It's a [test] & film #1.mkv"; echo secret > "$
 url=$(grep -oP -- '-d \K\S+' "$ADB_LOG" | tail -1)
 base=${url%/*}
 check "full download" 'curl -s --noproxy "*" "$url" | cmp -s - "$T/It'"'"'s a [test] & film #1.mkv"'
-check "other apps closed first, not VLC" 'grep kill-all "$ADB_LOG" | grep "force-stop com.disney.disneyplus" | grep -q "force-stop com.spotify" && ! grep -q "force-stop org" "$ADB_LOG"'
+check "other apps closed first, not VLC" 'grep "force-stop com.disney.disneyplus" "$ADB_LOG" | grep -q "force-stop com.spotify" && ! grep -qE "force-stop org|kill-all" "$ADB_LOG"'
 check "seeking (HTTP range)" '[ "$(curl -s --noproxy "*" -r 5000-5099 "$url" | wc -c)" = 100 ]'
 check "subtitles shared" 'curl -sf --noproxy "*" "${url%.mkv}.srt" >/dev/null'
 check "other files hidden" '! curl -sf --noproxy "*" "${base:?}/private.mkv"'

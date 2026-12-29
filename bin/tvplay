@@ -68,12 +68,12 @@ close_apps() {
         [[ "$a" =~ ^[A-Za-z0-9_.]+$ && "$keep" != *",$a,"* ]] || continue
         grep -qxF "$a" <<< "$running" && { cmd+="am force-stop $a; "; n=$((n + 1)); }
     done
-    after=$(WAIT=60 tv "$2$cmd am kill-all; sleep 1; grep MemAvailable /proc/meminfo" | sed -n 's/^MemAvailable: *\([0-9]*\).*/\1/p')
+    after=$(WAIT=60 tv "$2$cmd sleep 1; grep MemAvailable /proc/meminfo" | sed -n 's/^MemAvailable: *\([0-9]*\).*/\1/p')
     [ -n "$after" ] || return 1
     echo "Closed $n app$([ $n = 1 ] || echo s). Free memory: $((before / 1024)) → $((after / 1024)) MB"
 }
 if [ "$1" = "--close-apps" ]; then
-    close_apps "" "input keyevent 3; " || die "The TV did not answer"
+    close_apps "" "input keyevent 3; am kill-all; " || die "The TV did not answer"
     exit 0
 fi
 [[ "$(tv pm path org.videolan.vlc)" = *package:* ]] || die "VLC is not installed on the TV"
@@ -109,7 +109,8 @@ done
 if tv dumpsys media_session | grep -A 9 'package=org.videolan.vlc' | grep -q 'PlaybackState {state=2,'; then
     tv am force-stop org.videolan.vlc
 fi
-# Free memory for the video. Not between episodes: nothing else was opened there
+# Free memory for the video. No "am kill-all" here: system apps it stops would start again
+# while the video loads. Not between episodes: nothing else was opened there
 [ "$CLOSE_APPS_FIRST" != yes ] || [ -n "${TVREMOTE_OPEN:-}" ] || close_apps org.videolan.vlc ""
 # Continue where this video was left
 extra=$(python3 - "${XDG_STATE_HOME:-$HOME/.local/state}/cosmos-tv-remote/positions.json" "$file" <<'EOS'

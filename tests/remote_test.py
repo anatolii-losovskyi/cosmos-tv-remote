@@ -87,7 +87,7 @@ check('only running user apps are closed', 'stop org.videolan.vlc;' in last and 
 check('free memory is shown', g['status'].get() == 'Closed 3 apps. Free memory: 400 → 600 MB'); check('nothing starts after closing', len(played) == 1)
 g['restart'](); wait(0.5); one = log().count(' reboot'); g['restart'](); wait(8, lambda: ' reboot' in log()); wait(0.5)
 lines = log().splitlines(); where = lambda t: max(i for i, l in enumerate(lines) if t in l)
-check('restart closes apps first', where('kill-all') < where(' reboot') and log().count('kill-all') == 2)
+check('restart closes apps first', where('force-stop') < where(' reboot') and log().count('kill-all') == 2)
 check('restart needs two clicks', one == 0 and log().count(' reboot') == 1 and 'restarting' in g['status'].get())
 write('power', 'Awake'); g['power'](); wait(1.5); check('power turns the TV off', log().count('keyevent 223') == 1 and g['status'].get() == 'The TV is off')
 write('power', 'Asleep'); g['power'](); wait(1.5); check('power turns the TV on', log().count('keyevent 224') == 1 and g['status'].get() == 'The TV is on')

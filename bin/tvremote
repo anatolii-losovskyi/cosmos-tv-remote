@@ -375,6 +375,9 @@ def look():
     # Two episodes can report the same title: then the shared file and a jump in time tell them apart
     other = f and f.file and now and not starting and now.get('file') != f.file and abs(seconds - f.raw()) > 15
     if not f or f.key != key or other: f = Film(app, key)
+    if f.length <= 0 and app == VLC and now and not starting and now.get('length', 0) > 0:
+        # Our own video: tvplay knows the length, so the TV has less to do while the video loads
+        f.length, f.title = now['length'], os.path.splitext(os.path.basename(now.get('file', '')))[0]
     if (f.length <= 0 or seconds > f.length + 3) and f.tries < 4:
         f.tries += 1
         answer = ((ask_helper('info', app) or '') + '\t\t').split('\t')
@@ -409,8 +412,11 @@ def watch():
                 missing = None
                 subprocess.run([os.path.join(here, 'tvplay'), '--stop'])
             soon = started and time.time() - started.get('time', 0) < 30
-            wait, f = 3 if soon or again else 10, film
-            if ok and f and f.length > 0 and f.clock[1]: wait = max(2, min(wait, int(f.length - f.raw()) + 1))
+            f = film
+            running = f and f.length > 0 and f.clock[1]
+            # The bar moves by itself between reports, so ask a slow TV rarely while a video plays
+            wait = 2 if again else 20 if running else 3 if soon else 10
+            if ok and running: wait = max(2, min(wait, int(f.length - f.raw()) + 1))
             again = False
             for _ in range(wait):
                 if refresh.wait(1): time.sleep(0.4); again = True; break
