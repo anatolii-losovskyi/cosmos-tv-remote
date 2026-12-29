@@ -1,11 +1,12 @@
 #!/bin/bash
-# cosmos-tv-remote: play a local video in VLC on an Android TV: tvplay FILE | tvplay --stop
+# cosmos-tv-remote: play a local video in VLC on an Android TV: tvplay FILE | tvplay --stop | tvplay --close-apps
 set -u
 here=$(dirname "$(realpath "$0")")
 CONF="${XDG_CONFIG_HOME:-$HOME/.config}/cosmos-tv-remote/config"
 STATE="${XDG_RUNTIME_DIR:-$HOME/.cache}/cosmos-tv-remote"
 LOG="$STATE/rclone.log"
 TV_HOST=""; TV_PORT=5555; HTTP_PORT=8090; TOKEN=""
+CLOSE_APPS_FIRST=yes; KEEP_APPS=com.spotify.tv.android
 # shellcheck source=/dev/null
 [ -r "$CONF" ] && . "$CONF"
 
@@ -30,13 +31,15 @@ stop_server() {
 }
 
 [ "${1:-}" = "--stop" ] && { stop_server; exit 0; }
-[ $# -eq 1 ] || { echo "Usage: tvplay FILE | tvplay --stop" >&2; exit 2; }
+[ $# -eq 1 ] || { echo "Usage: tvplay FILE | tvplay --stop | tvplay --close-apps" >&2; exit 2; }
 [ -n "$TV_HOST" ] || die "TV address is not set. Edit $CONF"
-for c in adb rclone python3 curl; do command -v "$c" >/dev/null || die "$c is not installed"; done
-file=$(realpath -- "$1" 2>/dev/null) && [ -f "$file" ] || die "File not found: $1"
+for c in timeout adb rclone python3 curl; do command -v "$c" >/dev/null || die "$c is not installed"; done
+if [ "$1" != "--close-apps" ]; then
+    file=$(realpath -- "$1" 2>/dev/null) && [ -f "$file" ] || die "File not found: $1"
+fi
 
 serial="$TV_HOST:$TV_PORT"
-tv() { timeout 15 adb -s "$serial" shell "$@" 2>&1 </dev/null; }
+tv() { timeout "${WAIT:-15}" adb -s "$serial" shell "$@" 2>&1 </dev/null; }
 # A stale connection can look alive, so ask the TV to answer
 reach() {
     timeout 5 adb disconnect "$serial" >/dev/null 2>&1
@@ -51,6 +54,27 @@ if [[ "$(timeout 5 adb -s "$serial" shell echo ready 2>&1 </dev/null)" != *ready
         reach ||
             die "Cannot reach the TV. Wake it up and check that USB debugging is on and allowed."
     fi
+fi
+# Close running apps, except KEEP_APPS and the ones given here. System parts are never touched
+close_apps() {
+    local keep=",${KEEP_APPS// /},$1," info running a before after n=0 cmd=""
+    info=$(tv 'grep MemAvailable /proc/meminfo; pm list packages -3; echo ---; ps -A -o NAME')
+    before=$(sed -n 's/^MemAvailable: *\([0-9]*\).*/\1/p' <<< "$info" | head -n 1)
+    [ -n "$before" ] || return 1
+    running=$(sed '1,/^---/d; s/[: ].*//' <<< "$info")
+    for a in $(sed -n 's/^package://p' <<< "$info") com.google.android.youtube.tv com.google.android.youtube.tvmusic \
+             com.netflix.ninja com.amazon.amazonvideo.livingroom com.google.android.videos com.google.android.play.games \
+             com.mediatek.wwtv.mediaplayer; do
+        [[ "$a" =~ ^[A-Za-z0-9_.]+$ && "$keep" != *",$a,"* ]] || continue
+        grep -qxF "$a" <<< "$running" && { cmd+="am force-stop $a; "; n=$((n + 1)); }
+    done
+    after=$(WAIT=60 tv "$2$cmd am kill-all; sleep 1; grep MemAvailable /proc/meminfo" | sed -n 's/^MemAvailable: *\([0-9]*\).*/\1/p')
+    [ -n "$after" ] || return 1
+    echo "Closed $n app$([ $n = 1 ] || echo s). Free memory: $((before / 1024)) → $((after / 1024)) MB"
+}
+if [ "$1" = "--close-apps" ]; then
+    close_apps "" "input keyevent 3; " || die "The TV did not answer"
+    exit 0
 fi
 [[ "$(tv pm path org.videolan.vlc)" = *package:* ]] || die "VLC is not installed on the TV"
 ip=$(ip -4 route get "$TV_HOST" | grep -oP 'src \K\S+') || die "No route to $TV_HOST"
@@ -85,6 +109,8 @@ done
 if tv dumpsys media_session | grep -A 9 'package=org.videolan.vlc' | grep -q 'PlaybackState {state=2,'; then
     tv am force-stop org.videolan.vlc
 fi
+# Free memory for the video. Not between episodes: nothing else was opened there
+[ "$CLOSE_APPS_FIRST" != yes ] || [ -n "${TVREMOTE_OPEN:-}" ] || close_apps org.videolan.vlc ""
 # Continue where this video was left
 extra=$(python3 - "${XDG_STATE_HOME:-$HOME/.local/state}/cosmos-tv-remote/positions.json" "$file" <<'EOS'
 import json, os, sys

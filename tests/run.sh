@@ -7,7 +7,7 @@ unset DISPLAY WAYLAND_DISPLAY; mkdir -p "$T/fake" "$T/run"; fail=0
 cat > "$T/fake/adb" <<'EOS'
 #!/bin/bash
 echo "$*" >> "$ADB_LOG"
-case "$*" in *"echo ready"*) echo ready;; *"pm path"*) echo package:/x;; esac
+case "$*" in *"echo ready"*) echo ready;; *"pm path"*) echo package:/x;; *"packages -3"*) printf "MemAvailable: 409600 kB\npackage:org.videolan.vlc\npackage:com.spotify.tv.android\npackage:com.disney.disneyplus\n---\norg.videolan.vlc\ncom.spotify.tv.android\ncom.disney.disneyplus\n";; *kill-all*) echo "MemAvailable: 512000 kB";; esac
 EOS
 printf '#!/bin/sh\n' > "$T/fake/notify-send"; chmod +x "$T/fake/"*; export PATH=$T/fake:$PATH
 check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
@@ -17,6 +17,7 @@ head -c 100000 /dev/urandom > "$T/It's a [test] & film #1.mkv"; echo secret > "$
 url=$(grep -oP -- '-d \K\S+' "$ADB_LOG" | tail -1)
 base=${url%/*}
 check "full download" 'curl -s --noproxy "*" "$url" | cmp -s - "$T/It'"'"'s a [test] & film #1.mkv"'
+check "other apps closed first, not VLC or Spotify" 'grep kill-all "$ADB_LOG" | grep -q "force-stop com.disney.disneyplus" && ! grep -qE "force-stop (org|com.spotify)" "$ADB_LOG"'
 check "seeking (HTTP range)" '[ "$(curl -s --noproxy "*" -r 5000-5099 "$url" | wc -c)" = 100 ]'
 check "subtitles shared" 'curl -sf --noproxy "*" "${url%.mkv}.srt" >/dev/null'
 check "other files hidden" '! curl -sf --noproxy "*" "${base:?}/private.mkv"'
@@ -32,6 +33,7 @@ sed -i "s/^AUTO_NEXT=.*/AUTO_NEXT=no # mine/; s/^KEEP_APPS=.*/KEEP_APPS='a.b, c.
 "$root/install.sh" 127.0.0.2 >/dev/null
 check "reinstall keeps edited settings" '( . "$T/.config/cosmos-tv-remote/config"; [ "$AUTO_NEXT" = no ] && [ "$KEEP_APPS" = "a.b, c.d" ] )'
 check "reinstall keeps name, updates address" '( . "$T/.config/cosmos-tv-remote/config"; [ "$TV_NAME" = "My TV'"'"'s name" ] && [ "$TV_HOST" = 127.0.0.2 ] )'
+"$root/install.sh" >/dev/null; check "update without an address" '[ $? = 0 ] && grep -q "^TV_HOST=127.0.0.2$" "$T/.config/cosmos-tv-remote/config"'
 "$root/install.sh" --uninstall >/dev/null; check "uninstall removes our files" '[ ! -e "$HOME/.local/bin/tvplay" ]'
 printf '#!/bin/sh\ntouch "%s/ran"\n' "$T" > "$HOME/.local/bin/tvplay"; chmod +x "$HOME/.local/bin/tvplay"
 "$root/install.sh" --uninstall >/dev/null; check "uninstall leaves other files alone" '[ -e "$HOME/.local/bin/tvplay" ] && [ ! -e "$T/ran" ]'

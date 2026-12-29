@@ -10,6 +10,7 @@ cd "$(dirname "$0")/.."
 echo "$*" >> log
 case "$*" in
   *push*) touch pushed;;
+  *'echo ready'*) echo ready;;
   *'pm list packages -3'*) printf 'MemAvailable:  409600 kB\npackage:com.spotify.tv.android\npackage:org.videolan.vlc\npackage:com.disney.disneyplus\n---\norg.videolan.vlc\ncom.spotify.tv.android\ncom.google.android.youtube.tv\nsystem_server\n';;
   *kill-all*) echo 'MemAvailable:  614400 kB';;
   *sha256sum*) [ -e pushed ] && sha256sum "$JAR";;
@@ -77,14 +78,11 @@ VLC = g['VLC']; write('info', '100000\tS01E01\t\n'); write('sessions', player(VL
 import json; saved = lambda: json.load(open(g['positions']))
 check('position is saved', 68 <= saved().get(first, 0) <= 80)
 write('sessions', ''); g['refresh'].set(); wait(2); check('closing early does not start the next one', not played)
-write('sessions', player(VLC, 3, 85000, 'S01E01')); g['refresh'].set(); wait(3); write('sessions', ''); g['refresh'].set(); wait(3, lambda: g['upcoming']); wait(0.3)
-check('next episode is announced first', not played and 'Next episode in' in g['status'].get())
-g['skip'](-1); wait(0.3); check('it can be cancelled', g['upcoming'] is None and not played)
-g['upcoming'] = (f'{folder}/Harry.Potter.S01E02.HEVC[y].mkv', time.monotonic() + 1); wait(2)
+write('sessions', player(VLC, 3, 85000, 'S01E01')); g['refresh'].set(); wait(3); write('sessions', ''); g['refresh'].set(); wait(2)
 check('next episode starts at the end', played == [f'{folder}/Harry.Potter.S01E02.HEVC[y].mkv']); check('finished video is forgotten', first not in saved())
 write('sessions', player(VLC, 3, 50000, 'S01E01')); g['refresh'].set(); wait(3)
 g['clean'](); wait(0.5); check('closing apps asks first during a video', 'kill-all' not in log())
-g['clean'](); wait(2); last = [l for l in log().splitlines() if 'kill-all' in l][-1]
+g['clean'](); wait(6, lambda: 'Free memory' in g['status'].get()); last = [l for l in log().splitlines() if 'kill-all' in l][-1]
 check('only running user apps are closed', 'stop org.videolan.vlc;' in last and 'stop com.google.android.youtube.tv;' in last and last.count('force-stop') == 2)
 check('free memory is shown', g['status'].get() == 'Closed 2 apps. Free memory: 400 → 600 MB'); check('nothing starts after closing', len(played) == 1)
 g['restart'](); wait(0.5); one = log().count(' reboot'); g['restart'](); wait(1.5)
@@ -115,6 +113,12 @@ asked = []; gone = []; g['messagebox'].askyesnocancel = lambda *a, **k: asked.ap
 root.destroy = lambda: gone.append(1)
 g['film'] = f; f.app = VLC; g['close'](); check('closing during a video asks, Cancel keeps the window', asked and not gone)
 g['film'] = None; g['close'](); check('closing without a video does not ask', len(asked) == 1 and gone)
+g['film'] = None; g['starting'] = True; n = log().count('keyevent 87'); g['skip'](1); wait(0.5)
+check('Next is ignored while a video starts', log().count('keyevent 87') == n); g['close'](); check('the window stays while a video starts', len(gone) == 1); g['starting'] = False
+now['time'] = time.time(); g['close'](); check('closing right after Play asks', len(asked) == 2 and len(gone) == 1); now['time'] = 0
+now['file'] = first; write('sessions', player(VLC, 3, 80000, 'Same')); g['refresh'].set(); wait(3); one = g['film']
+now['file'] = f'{folder}/Harry.Potter.S01E02.HEVC[y].mkv'; write('sessions', player(VLC, 3, 1000, 'Same')); g['refresh'].set(); wait(3)
+check('two episodes with one title are told apart', one.file == first and g['film'].file == now['file'])
 t = {'__name__': 'tvfind'}; exec(open(root_dir + '/bin/tvfind').read(), t)
 t['save']('TV_ID', 'abc-1'); t['search'] = lambda: {'9.9.9.8': ('Other', 'X', 'zzz'), '9.9.9.9': ('Cosmos', 'Vestel', 'abc-1')}
 check('the TV is found at a new address', t['main']('--update') == 0 and 'TV_HOST=9.9.9.9' in open(run + '/config').read() and "TV_NAME='My TV'" in open(run + '/config').read())

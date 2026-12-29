@@ -7,7 +7,7 @@ def fail(text):
     print(text, file=sys.stderr)
     tk.Tk().withdraw(); messagebox.showerror('TV Remote', text); sys.exit(1)
 
-conf = {'TV_NAME': 'Android TV', 'TV_HOST': '', 'TV_PORT': '5555', 'TV_ID': '', 'TV_MAC': '', 'AUTO_NEXT': 'yes', 'KEEP_APPS': 'com.spotify.tv.android'}
+conf = {'TV_NAME': 'Android TV', 'TV_HOST': '', 'TV_PORT': '5555', 'TV_ID': '', 'TV_MAC': '', 'AUTO_NEXT': 'yes'}
 path = os.path.join(os.environ.get('XDG_CONFIG_HOME') or os.path.expanduser('~/.config'), 'cosmos-tv-remote', 'config')
 def load():
     try:
@@ -116,7 +116,6 @@ def poll():
         if raise_me.is_set():
             raise_me.clear()
             root.deiconify(); root.lift(); root.focus_force()
-        count_down()
         draw_bar()
     finally:
         root.after(100, poll)
@@ -252,37 +251,18 @@ def start(file):
         refresh.set()
     threading.Thread(target=go, daemon=True).start()
 
-upcoming = None   # (next episode, when to start it)
-def count_down():
-    global upcoming
-    if not upcoming: return
-    file, when = upcoming
-    left = math.ceil(when - time.monotonic())
-    if left > 0: status.set(f'Next episode in {left} s. Stop cancels, Next starts now'); return
-    upcoming = None
-    status.set('Starting ' + os.path.basename(file)[:40] + '…')
-    start(file)
-
 def skip(step):
     """Previous / next: an episode for a shared video, a track for other apps."""
-    global upcoming
-    if upcoming:
-        upcoming = (upcoming[0], 0) if step > 0 else None
-        if step < 0: status.set('Next episode cancelled')
-        return
+    if starting: return
     f, now = film, shared()
-    if now and f and f.app == VLC:
+    if now and (not f or f.app == VLC):
         file = episode(now.get('file', ''), step)
         if not file: status.set('No next episode in this folder' if step > 0 else 'No previous episode in this folder'); return
-        if starting: return
-        if f.file: remember(f.file, f.position(), f.length)
+        if f and f.file: remember(f.file, f.position(), f.length)
         status.set('Starting ' + os.path.basename(file)[:40] + '…')
         start(file)
     else: send('Next' if step > 0 else 'Previous', 87 if step > 0 else 88)
 
-# Apps that are safe to close besides the ones the user installed. System parts are never touched
-APPS = ('com.google.android.youtube.tv com.google.android.youtube.tvmusic com.netflix.ninja com.amazon.amazonvideo.livingroom '
-        'com.google.android.videos com.google.android.play.games com.mediatek.wwtv.mediaplayer').split()
 sure = ('', 0)
 
 def confirmed(what, question):
@@ -357,23 +337,18 @@ def clean():
     def go():
         global film
         film = None
-        error, out = shell("grep MemAvailable /proc/meminfo; pm list packages -3; echo ---; ps -A -o NAME")
-        if error: return error
-        about, _, running = out.partition('---')
-        keep = [a.strip() for a in conf['KEEP_APPS'].split(',')]
-        apps = [a for a in re.findall(r'package:([\w.]+)', about) + APPS if a not in keep and re.search(rf'(?m)^{re.escape(a)}(:\S+)?\s*$', running)]
         if now: subprocess.run([os.path.join(here, 'tvplay'), '--stop'])
-        error, after = shell('input keyevent 3; ' + ''.join(f'am force-stop {a}; ' for a in apps) + 'am kill-all; sleep 2; grep MemAvailable /proc/meminfo', wait=60)
-        if error: return error
-        old, new = (int(re.search(r'MemAvailable:\s+(\d+)', t)[1]) // 1024 for t in (about, after))
-        results.put(f'Closed {len(apps)} app{"" if len(apps) == 1 else "s"}. Free memory: {old} → {new} MB')
+        r = subprocess.run([os.path.join(here, 'tvplay'), '--close-apps'], stdin=subprocess.DEVNULL,
+                           capture_output=True, text=True, errors='replace', timeout=120)
+        if r.returncode: return r.stderr.strip()[-70:] or 'the command failed'
+        results.put(r.stdout.strip())
         return ''
     status.set('Closing apps…')
     jobs.put(('', go))
 
 def look():
     """Ask the TV what is playing. Return False if it does not answer."""
-    global film, upcoming
+    global film
     error, out = shell('cat /proc/uptime; dumpsys media_session; dumpsys window displays | grep -m 1 mCurrentFocus')
     if not re.match(r'[\d.]+ ', out): return False
     players = read_players(out)
@@ -385,14 +360,18 @@ def look():
         remember(film.file, film.length, film.length)
         file = episode(film.file, 1) if conf['AUTO_NEXT'] == 'yes' else None
         film = None
-        if file: upcoming = (file, time.monotonic() + 10)
+        if file:
+            results.put('Starting ' + os.path.basename(file)[:40] + '…')
+            start(file)
         return True
     if not found:
         if time.monotonic() >= hold: film = None
         return True
     app, key, seconds, speed, _ = found
     f = film
-    if not f or f.key != key: f = Film(app, key)
+    # Two episodes can report the same title: then the shared file and a jump in time tell them apart
+    other = f and f.file and now and not starting and now.get('file') != f.file and abs(seconds - f.raw()) > 15
+    if not f or f.key != key or other: f = Film(app, key)
     if (f.length <= 0 or seconds > f.length + 3) and f.tries < 4:
         f.tries += 1
         answer = ((ask_helper('info', app) or '') + '\t\t').split('\t')
@@ -423,7 +402,7 @@ def watch():
             # (or the TV has not answered for ten)
             if not started or starting or (ok and look.vlc): missing = None
             elif missing is None: missing = time.monotonic()
-            if missing and time.time() - started.get('time', 0) > 90 and time.monotonic() - missing > (60 if ok else 600):
+            if missing and time.time() - started.get('time', 0) > 90 and time.monotonic() - missing > (60 if ok else 600) and shared() == started:
                 missing = None
                 subprocess.run([os.path.join(here, 'tvplay'), '--stop'])
             soon = started and time.time() - started.get('time', 0) < 30
@@ -536,17 +515,13 @@ def light(button):
     view.configure(cursor='hand2' if button else '')
 
 def click(event):
-    global drag, upcoming
+    global drag
     if on_bar(event):
         drag = 0; pull(event)
         return
     button = at(event.x, event.y)
     if not button: return
     paint(button, normal); root.after(90, lambda: lit == button and paint(button, hover))
-    if upcoming and button not in ('prev', 'next', 'volup', 'voldown', 'mute'):
-        upcoming = None
-        status.set('Next episode cancelled')
-        if button == 'stop': subprocess.Popen([os.path.join(here, 'tvplay'), '--stop']); return
     if button == 'stop': stop()
     elif button == 'clean': clean()
     elif button == 'restart': restart()
@@ -556,15 +531,17 @@ def click(event):
 
 def close():
     """Closing the window also stops sharing, unless the video should go on."""
+    if starting: status.set('Starting a video. Wait a moment'); return
     f, now = film, shared()
     if now:
-        watching = f and f.app == VLC
+        # A video that has just been sent may not be reported yet
+        watching = f.app == VLC if f else time.time() - now.get('time', 0) < 40
         if watching:
             keep = messagebox.askyesnocancel('TV Remote', 'Keep the video playing on the TV?\n\nYes: the file stays shared\nNo: the video stops', parent=root)
             if keep is None: return
         if not watching or not keep:
             if watching:
-                if f.file: remember(f.file, f.position(), f.length)
+                if f and f.file: remember(f.file, f.position(), f.length)
                 try: adb('-s', TV, 'shell', 'input keyevent 86', wait=4)
                 except (subprocess.TimeoutExpired, OSError): pass
             subprocess.run([os.path.join(here, 'tvplay'), '--stop'])

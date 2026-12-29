@@ -4,24 +4,11 @@
 
 Play videos from a Linux laptop on an Android TV with a right-click, and control playback from a small remote window. The file stays on the laptop: VLC on the TV streams it over your home network.
 
-![Remote window](docs/remote.png)
+<img src="docs/remote.png" width="230" alt="Remote window">
 
-This is an unofficial project, not affiliated with Hitachi or Vestel.
+Tested on one TV: a Hitachi with Android TV 11 (Vestel Cosmos), with Ubuntu and GNOME Files. Other Android TVs with VLC may work. [Details](#tested-on)
 
-## Tested on
-
-| | |
-|---|---|
-| TV | Hitachi. Android reports the model as `Cosmos` (`Cosmos170`), made by Vestel |
-| Platform | Vestel Cosmos170, device `yeoksam`, MediaTek m7322, 1.3 GB RAM |
-| System | Android TV 11, build `RTOC.251019.001`, security patch 2025-08-01 |
-| Fingerprint | `Vestel/Cosmos170/yeoksam:11/RTOC.251019.001/14296264:user/release-keys` |
-| Player on the TV | VLC for Android |
-| Laptop | Ubuntu, GNOME Files, connected over Wi-Fi |
-
-Playing files, sound, the basic buttons and the seek bar have been used on this TV. Previous and next, continuing where you left off, the automatic next episode, finding the TV at a new address, Close all apps, Restart TV and Power are new and have only been tested with a simulated TV.
-
-Other Android TVs with VLC may work, but have not been tested.
+This is an unofficial project, not affiliated with or endorsed by Hitachi, Vestel, Google or VideoLAN. Their names belong to their owners.
 
 ## 1. Prepare the TV
 
@@ -55,15 +42,16 @@ adb connect 192.168.1.50:5555
 adb devices
 ```
 
-Do this while the TV is on and you can see its screen. A question appears there for a short time. Tick **Always allow from this computer** and confirm. `adb devices` must then show `device`, not `unauthorized`.
+Replace `192.168.1.50` with the address of your TV, which the installer shows. Do this while the TV is on and you can see its screen: a question appears there for a short time. Tick **Always allow from this computer** and confirm. `adb devices` must then show `device`, not `unauthorized`.
 
 ## 4. Use it
 
 - **Play a video:** right-click it in Files, then **Scripts > Play on TV**. The remote opens by itself.
 - **Jump to any part:** click or drag the bar on the remote. It appears when an app on the TV plays something and reports its length. That includes VLC and, if they report it, apps such as YouTube.
 - **Previous and next:** for a video from the laptop they open the previous or next episode in the same folder, found by names such as `S01E02` or `1x02`. In other apps, such as YouTube or Spotify, they change the track.
-- **Next episode by itself:** when an episode ends, the next one starts after 10 seconds if the remote window is open. **Stop** cancels it. To turn this off, set `AUTO_NEXT=no` in the settings.
+- **Next episode by itself:** when an episode ends, the next one starts if the remote window is open. To turn this off, set `AUTO_NEXT=no` in the settings.
 - **Continue watching:** a video starts again where you left it, if the remote window was open. To watch from the beginning, drag the bar to the start.
+- **Free memory before a video:** running apps are closed before **Play on TV** starts a video, except VLC and Spotify. To turn this off, set `CLOSE_APPS_FIRST=no` in the settings.
 - **Close all apps:** (a second click is needed while something plays) goes to the home screen, closes the apps you installed and common ones such as YouTube and Netflix, and shows the free memory before and after. System parts are not touched. Spotify stays open, because a phone cannot find it on the TV after it is closed. To change that, edit `KEEP_APPS` in the settings: app IDs separated by commas, or empty.
 - **Power:** the round button at the top left turns the screen off and on. Turning on works only if the TV keeps its network on in standby or supports Wake-on-LAN. Look for a setting such as networked standby on the TV; a cable is more reliable than Wi-Fi.
 - **Restart TV:** click twice. If the remote cannot connect afterwards, check that USB debugging is still on.
@@ -78,26 +66,6 @@ Do this while the TV is on and you can see its screen. A question appears there 
 | Up, Down | Volume |
 
 The laptop does not go to sleep by itself while a file is shared, for up to 6 hours, but closing the lid can still put it to sleep. Press **Stop** when you finish: it also stops sharing the file. If you close the window while a video plays, it asks whether to keep playing; otherwise closing it also stops sharing. If the window stays open, sharing also stops about a minute after you close VLC on the TV. If you select several files, only the first one plays.
-
-## Show a Chrome tab or the whole screen
-
-This does not need the scripts or USB debugging. It uses Google Cast, which is built into Chrome and many Android TVs.
-
-1. In Chrome, open the **⋮** menu and choose **Cast**. It can be inside **Save and share**.
-2. Click **Sources** and choose **Cast tab** or **Cast screen**.
-3. Choose your TV, for example **Cosmos**. For the whole screen, Ubuntu also asks what to share.
-4. To stop, click the Cast icon in Chrome and choose **Stop casting**.
-
-| What you want to show | Best way |
-|---|---|
-| YouTube | The Cast button in the video itself: the TV plays it directly |
-| A website, photos, slides | Cast tab |
-| Another program | Cast screen |
-| A video file on the laptop | **Play on TV** from this project |
-
-Tabs and screens arrive with a delay and can stutter. Protected video, such as Netflix, may show a black picture. Sound may be missing when you cast the whole screen on Linux.
-
-If the TV is not in the list, check that both devices are on the same network and that the TV is on.
 
 ## If something does not work
 
@@ -119,8 +87,31 @@ Settings are in `~/.config/cosmos-tv-remote/config`.
 - The `adb` key of your laptop stays approved on the TV until you revoke it in Developer options.
 - For the seek bar, the remote copies a small helper, `tv/tvmedia.jar`, to `/data/local/tmp` on the TV. It runs for a moment with the rights of `adb shell`, reads the length of the video or moves the position, and exits. It does not use the network. Its source is `tv/TvMedia.java`, and `tv/build.sh` rebuilds it. `--uninstall` removes it if the TV is on.
 - Only the chosen video and its subtitles are shared, read-only, at a random address. The connection is not encrypted, so use this on a network you trust.
-
 - To continue videos, the names and positions of files you watched are kept on the laptop in `~/.local/state/cosmos-tv-remote/positions.json`. Delete it to forget them.
+
+## Show a Chrome tab or the whole screen
+
+This does not need the scripts or USB debugging. It uses Google Cast, which is built into Chrome and many Android TVs.
+
+1. In Chrome, open the **⋮** menu and choose **Cast**. It can be inside **Save and share**.
+2. Click **Sources** and choose **Cast tab** or **Cast screen**.
+3. Choose your TV, for example **Cosmos**. For the whole screen, Ubuntu also asks what to share.
+4. To stop, click the Cast icon in Chrome and choose **Stop casting**.
+
+| What you want to show | Best way |
+|---|---|
+| YouTube | The Cast button in the video itself: the TV plays it directly |
+| A website, photos, slides | Cast tab |
+| Another program | Cast screen |
+| A video file on the laptop | **Play on TV** from this project |
+
+Tabs and screens arrive with a delay and can stutter. Protected video, such as Netflix, may show a black picture. Sound may be missing when you cast the whole screen on Linux.
+
+If the TV is not in the list, check that both devices are on the same network and that the TV is on.
+
+## Problems and ideas
+
+Open an [issue](https://github.com/anatolii-losovskyi/cosmos-tv-remote/issues). Include your TV model, Ubuntu version and the text at the bottom of the remote. Leave out addresses and file names.
 
 ## Alternatives
 
@@ -128,13 +119,21 @@ Settings are in `~/.config/cosmos-tv-remote/config`.
 - A DLNA or SMB share opened in VLC on the TV also avoids developer mode. You then pick files with the TV remote.
 - The Google TV phone app or [androidtvremote2](https://github.com/tronikos/androidtvremote2) can control the TV without USB debugging, but they do not play files from the laptop.
 
+## Update
+
+Close the remote window, then run this in the `cosmos-tv-remote` folder. Your settings are kept.
+
+```bash
+git pull && ./install.sh
+```
+
 ## Remove
+
+Close the remote window first. This also deletes your settings and saved positions.
 
 ```bash
 ./install.sh --uninstall
 ```
-
-Close the remote window first.
 
 Then turn off USB debugging on the TV.
 
@@ -150,6 +149,21 @@ The tests use a fake `adb`, so they do not need a TV.
 ## Change the look
 
 The pictures of the remote are drawn by `assets/build.py`. Edit it, run it (it needs `librsvg2-bin`), then run `./install.sh` again.
+
+## Tested on
+
+| | |
+|---|---|
+| TV | Hitachi. Android reports the model as `Cosmos` (`Cosmos170`), made by Vestel |
+| Platform | Vestel Cosmos170, device `yeoksam`, MediaTek m7322, 1.3 GB RAM |
+| System | Android TV 11, build `RTOC.251019.001`, security patch 2025-08-01 |
+| Fingerprint | `Vestel/Cosmos170/yeoksam:11/RTOC.251019.001/14296264:user/release-keys` |
+| Player on the TV | VLC for Android |
+| Laptop | Ubuntu, GNOME Files, connected over Wi-Fi |
+
+Playing files, sound, the basic buttons, the seek bar, previous and next, Close all apps and Power have been used on this TV. Continuing where you left off, the automatic next episode, closing apps before a video, finding the TV at a new address and Restart TV have only been tested with a simulated TV.
+
+Other Android TVs with VLC may work, but have not been tested.
 
 ## License
 
