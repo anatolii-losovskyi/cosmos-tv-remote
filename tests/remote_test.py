@@ -124,6 +124,7 @@ check('two episodes with one title are told apart', one.file == first and g['fil
 texts = lambda: [g['view'].coords(i)[0] for i in g['view'].find_withtag('bar') if g['view'].type(i) == 'text' and g['view'].itemcget(i, 'text') == g['title_shown'][0]]
 g['view'].delete('bar'); g['draw_title']('Short'); check('a short title stands still', len(texts()) == 1)
 g['view'].delete('bar'); long = 'The Further Adventures of a Very Long File Name 2026 1080p WEB-DL HEVC x265 5.1'; g['draw_title'](long); a = texts()
+items = g['view'].find_withtag('bar'); check('the title is covered at both sides', [g['view'].type(i) for i in items[-2:]] == ['image'] * 2)
 g['title_shown'] = (long, time.monotonic() - 4); g['view'].delete('bar'); g['draw_title'](long); b = texts()
 check('a long title runs', len(a) == 2 and a[0] - b[0] > 50 * g['Z'])
 t = {'__name__': 'tvfind'}; exec(open(root_dir + '/bin/tvfind').read(), t)

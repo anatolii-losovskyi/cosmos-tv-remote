@@ -465,6 +465,13 @@ def show_bar(on):
 
 title_font = tkfont.Font(root=root, family='Sans', size=-11 * Z)
 title_shown = ('', 0)   # (title, when it appeared)
+EDGE = 22               # the title keeps this distance from both sides, like the bar
+def side_strip(x):
+    """A piece of the background that hides the title outside its place."""
+    strip, top = tk.PhotoImage(width=EDGE * Z, height=20 * Z), (Y - 29) * Z
+    root.tk.call(strip, 'copy', normal, '-from', x * Z, top, (x + EDGE) * Z, top + 20 * Z)
+    return strip
+sides = ((0, side_strip(0)), (340 - EDGE, side_strip(340 - EDGE)))
 
 def draw_title(title):
     """A title that fits stands still. A long one waits, then runs past from right to left."""
@@ -472,12 +479,13 @@ def draw_title(title):
     if title != title_shown[0]: title_shown = (title, time.monotonic())
     def put(x, side): view.create_text(x, (Y - 19) * Z, text=title, anchor=side, fill='#f2f2f2', font=title_font, tags='bar')
     width = title_font.measure(title)
-    if width <= 300 * Z: put(170 * Z, 'center'); return
+    if width <= (340 - 2 * EDGE) * Z: put(170 * Z, 'center'); return
     lap = width + 50 * Z                          # the title and a gap before it comes again
     pause = 2
     t = (time.monotonic() - title_shown[1]) % (pause + lap / (35 * Z))
-    x = 20 * Z - max(0, t - pause) * 35 * Z       # 35 pixels a second
+    x = EDGE * Z - max(0, t - pause) * 35 * Z       # 35 pixels a second
     put(x, 'w'); put(x + lap, 'w')
+    for x, strip in sides: view.create_image(x * Z, (Y - 29) * Z, image=strip, anchor='nw', tags='bar')
 
 def draw_bar():
     global drag
